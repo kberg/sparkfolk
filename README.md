@@ -1,0 +1,110 @@
+# Sparkfolk
+
+**[Play it](https://kberg.github.io/sparkfolk/)**
+
+A planet population simulator that runs in the browser. Small creatures live on a
+procedurally generated, Mars-like world shown as a rotating 3D globe. They forage
+for food, fish and ore, haul it home to their settlements, raise young, build housing,
+and send settlers off (sometimes by boat) to found new settlements when home gets
+crowded or hungry.
+
+## Running it
+
+It's plain HTML, CSS and JavaScript modules with no build step and no dependencies.
+Browsers won't load JS modules from `file://`, so serve the folder:
+
+```sh
+python3 -m http.server 8000
+# then open http://localhost:8000
+```
+
+To put it on GitHub Pages, push the repo and turn on Pages for the branch's root
+folder in the repo settings.
+
+## Playing
+
+- **Drag** to roll the planet, **scroll / pinch** to zoom. Auto-rotate spins it.
+- **Tools** (keys 1–4):
+  - 🔍 **Inspect**: click a settlement, a creature, or a patch of land to see what's there.
+  - 👣 **Tribe**: drop a new tribe of six onto dry land.
+  - 🌱 **Bloom**: make an area fertile.
+  - ☄️ **Meteor**: wipes out what it hits, leaves a crater, and seeds the ground with ore.
+- **Space** pauses. Speeds run from 1× (a year takes about 4 minutes) to 100×
+  (about 2½ seconds a year).
+- The right panel keeps the stats and graphs in view: population, stores, births and
+  deaths, jobs, and a log of events.
+- **Saving**: the game autosaves in the browser (localStorage) every 10 seconds and
+  resumes on reload. **💾 Save** downloads a `.sparkfolk` file, and **📂 Load** opens one.
+  A save holds the seed plus everything that has changed since, so the planet is
+  rebuilt from its seed and the game continues exactly where it was.
+- Click a settlement in the **Settlements** list to fly to it.
+- The **seed** is in the URL (`#seed=42`), so a link reproduces the same planet.
+
+### Sliders
+
+**Creatures**: birth rate, hunger, lifespan, walking speed, carry capacity,
+forage range, and wanderlust (how readily they migrate).
+
+**Planet**: resource regrowth, season strength, climate harshness, sea level (raising it floods
+coastal settlements), resource abundance (applies to the next new planet), and
+spin speed.
+
+## How the simulation works
+
+- **World**: elevation, craters, polar ice, fertility and minerals all come from
+  seeded 3D noise sampled on a sphere. The simulation runs on a 256×128 tile grid,
+  and the globe is drawn from a 1024×512 surface texture.
+- **Resources**: food grows in patches on fertile lowland and plains, best near water.
+  Ore sits in highlands and mountains. Fish live in shallow coastal water: creatures
+  catch them from the shore, quickly, and fish breed back about 4× faster than food
+  regrows. But a fish is worth only about half a unit of food and spoils faster, so
+  fishing mostly helps settlements on the coast. Food and ore regrow over time, food
+  faster, and food follows the seasons, which are opposite in the two hemispheres.
+- **Climate**: from 40° latitude toward the poles it gets cold, and within 22° of
+  the equator it gets hot. Both slow walking and work. Cold also makes creatures
+  hungrier and slows food regrowth, but stored food keeps longer. Heat spoils stored
+  food faster and dries the land, so less food grows. The Climate harshness slider
+  scales all of it, and 0 turns it off.
+- **People**: every creature has a name and a birthplace ("Mata of Kawen"), an age
+  (120 days to a year), lifetime counts of food, fish and ore gathered, loads hauled
+  and distance walked, and a short life story (born, migrated, founded a settlement,
+  lost a home, died). Click one to inspect it, or follow it around the globe.
+- **Morale** (0–100) rises when a creature is well fed and while it plays, and wears
+  down with work and hunger. Creatures resting at home choose between play and work,
+  and the lower their morale, the likelier they play. Playing shows as a little spark
+  on the globe. Below 25 a creature sulks for up to 10 days, skipping some meals (never
+  when it's really hungry), and can't sulk again until its morale is back above 45.
+- **Creatures** follow a small state machine: rest at home → search (breadth-first
+  search within their forage range) → walk → harvest → haul home → deliver. They eat
+  from what they carry or from the settlement's store, and die of hunger or old age.
+- **Settlements** store food (which slowly spoils) and ore. Ore builds housing, which
+  caps population. Well-fed settlements with free housing have young.
+- **Migration**: crowding, hunger, scarce resources or sheer size build up pressure.
+  A settlement then picks a promising site at least 10 tiles from any other and sends
+  a group of settlers. A settlement with spare ore can build boats to reach other
+  continents.
+- Each settlement keeps a distance map over the land it can reach, so walking home
+  is just "go downhill" on that map.
+
+## Files
+
+| File | What it does |
+| --- | --- |
+| `index.html`, `css/style.css` | Page layout and styling |
+| `js/main.js` | UI wiring, sliders, input, main loop |
+| `js/globe.js` | Rotating globe renderer (canvas 2D, per-pixel lookup tables) |
+| `js/sim.js` | The simulation (no DOM code; also runs under Node) |
+| `js/world.js` | Planet generation and surface coloring |
+| `js/noise.js`, `js/rng.js` | Seeded 3D value noise and random numbers |
+
+You can run the simulation headless under Node:
+
+```js
+import { generateWorld } from './js/world.js';
+import { Simulation, DEFAULT_PARAMS } from './js/sim.js';
+const params = { ...DEFAULT_PARAMS };
+const sim = new Simulation(generateWorld(42, { seaLevel: params.seaLevel }), params, 42);
+sim.seedInitial(3);
+for (let i = 0; i < 4800; i++) sim.step(); // ~10 years
+console.log(sim.creatures.length, 'creatures');
+```

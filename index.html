@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sparkfolk — a planet population simulator</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <h1>Sparkfolk</h1>
+    <div class="group">
+      <button id="playBtn" class="primary" title="Play / pause (Space)">Pause</button>
+      <div class="seg" id="speedSeg" role="group" aria-label="Simulation speed">
+        <button data-speed="1" class="on">1×</button>
+        <button data-speed="2">2×</button>
+        <button data-speed="5">5×</button>
+        <button data-speed="10">10×</button>
+        <button data-speed="25">25×</button>
+        <button data-speed="50">50×</button>
+        <button data-speed="100">100×</button>
+      </div>
+    </div>
+    <div class="group">
+      <label class="seed">Seed <input id="seedInput" type="text" spellcheck="false"></label>
+      <button id="newBtn">New planet</button>
+      <button id="randomBtn" title="New planet with a random seed">🎲</button>
+    </div>
+    <div class="group">
+      <button id="saveBtn" title="Save this game to a file (it also autosaves in this browser)">💾 Save</button>
+      <button id="loadBtn" title="Load a saved game file">📂 Load</button>
+      <input type="file" id="loadInput" accept=".sparkfolk,.rpcsave,.gz,.json" hidden>
+    </div>
+    <button id="helpBtn" class="help-btn" title="How it works (?)" aria-label="Help">?</button>
+  </header>
+
+  <dialog id="helpDialog" class="help-dialog">
+    <form method="dialog" class="help-close"><button aria-label="Close help">✕</button></form>
+    <h2>How Sparkfolk works</h2>
+    <p class="lead">
+      You watch over a small, dusty planet. Tiny creatures live in settlements, go out to
+      gather food and ore, and bring it home. Settlements grow, get crowded, and send settlers
+      off to start new ones. You can nudge things along, or make life very hard for them.
+    </p>
+
+    <div class="help-grid">
+      <section>
+        <h3>🌍 Moving around</h3>
+        <ul>
+          <li><b>Drag</b> to roll the planet. Give it a flick and it keeps spinning.</li>
+          <li><b>Scroll</b> or <b>pinch</b> to zoom.</li>
+          <li>Click a name in <b>Settlements</b> to fly there.</li>
+          <li><b>Reset view</b> zooms back out.</li>
+        </ul>
+      </section>
+
+      <section>
+        <h3>⏯ Time</h3>
+        <ul>
+          <li><b>Pause / Play</b> (or <kbd>Space</kbd>) stops and starts time.</li>
+          <li>The speed buttons run time faster. At 1× a year takes about 4 minutes; at 100× about 2½ seconds. A year has four seasons.</li>
+          <li>A year has 120 days, 30 per season. The dial at the top of the right-hand panel goes around once a year.</li>
+          <li>The seasons are opposite in the north and south. Food grows faster in summer.</li>
+        </ul>
+      </section>
+
+      <section>
+        <h3>🌱 Resources</h3>
+        <ul>
+          <li><span class="chip food"></span><b>Food</b> (fungal groves) grows in patches on low, fertile land, especially near water.</li>
+          <li><span class="chip ore"></span><b>Ore</b> is found mostly in highlands and mountains.</li>
+          <li><span class="chip fish"></span><b>Fish</b> live in shallow coastal water. They're easy to catch from the shore and breed back quickly, but a fish fills a belly only about half as much as food, and it spoils faster. Settlements near the water lean on them.</li>
+          <li>Most of the planet has none of these. Harvested patches regrow slowly, food faster than ore.</li>
+        </ul>
+      </section>
+
+      <section>
+        <h3>🐾 A creature's day</h3>
+        <ul>
+          <li>Rest at home and eat from the settlement's food store if hungry.</li>
+          <li>Search nearby land for food or ore (up to the <i>forage range</i>), walk there and harvest. When they need food they go for whichever is closer, food or fish, and fish from the shore.</li>
+          <li>Carry the load home. They snack on carried food if they get hungry on the way.</li>
+          <li>They die if hunger runs out, or of old age.</li>
+          <li><b>Morale</b> rises when they're well fed and when they <b>play</b> (look for the little sparks ✨ near settlements), and slowly wears down with work and hunger. Glum creatures are more likely to take time off to play. Very low morale brings a short <b>sulk</b>: they may skip some meals for a few days, but never when they're truly hungry.</li>
+          <li>Everyone has a <b>name</b>. Click a creature (or a name in a settlement's resident list) to see their age, what they're doing, their lifetime work and their life story. <b>Follow</b> keeps them in view.</li>
+        </ul>
+      </section>
+
+      <section>
+        <h3>🌡 Climate</h3>
+        <ul>
+          <li>The far north and south are <b>cold</b>: walking and work are slow, creatures get hungrier, and food grows back slowly. Stored food keeps longer, though.</li>
+          <li>The equator is <b>hot</b>: walking and work are slow in the heat, stored food spoils fast, and the dry land grows less food.</li>
+          <li>The mild bands in between are the easiest places to live.</li>
+          <li>See the bands with the <b>Climate</b> overlay, and change them with <b>Climate harshness</b>.</li>
+        </ul>
+      </section>
+
+      <section>
+        <h3>🏘 Settlements</h3>
+        <ul>
+          <li>Settlements store the food and ore that creatures bring home. Stored food slowly spoils.</li>
+          <li><b>Ore builds housing.</b> Housing limits how many can live there.</li>
+          <li>Well-fed settlements with free housing have young.</li>
+          <li>They grow from <i>Camp</i> to <i>Village</i>, <i>Town</i> and <i>City</i>.</li>
+        </ul>
+      </section>
+
+      <section>
+        <h3>🧭 Migration</h3>
+        <ul>
+          <li>Crowding, hunger, empty land nearby, or just being big makes settlers want to leave.</li>
+          <li>The settlement picks a promising spot with resources, away from other settlements, and sends a group. Migrants show as <b>white dots</b> and their target as a <b>dashed circle</b>.</li>
+          <li>A settlement with spare ore can build <b>boats</b> to reach other continents.</li>
+          <li>Creatures who lose their home join a nearby settlement or start a new one.</li>
+        </ul>
+      </section>
+
+      <section>
+        <h3>🛠 Your tools</h3>
+        <ul>
+          <li><kbd>1</kbd> <b>Inspect</b>: click a settlement, a creature, or land to see details.</li>
+          <li><kbd>2</kbd> <b>Tribe</b>: drop six new creatures onto dry land.</li>
+          <li><kbd>3</kbd> <b>Bloom</b>: make an area fertile and full of food.</li>
+          <li><kbd>4</kbd> <b>Meteor</b>: destroys everything it hits and leaves a crater, but the crater is rich in ore.</li>
+        </ul>
+      </section>
+
+      <section>
+        <h3>🎚 Sliders</h3>
+        <ul>
+          <li><b>Creature sliders</b> change how they breed, eat, age, move, carry, search and migrate. Changes apply right away (lifespan applies to newborns).</li>
+          <li><b>Sea level</b> floods or drains the land live. Settlements under water are lost.</li>
+          <li><b>Resource abundance</b> applies when you make a <b>New planet</b>.</li>
+          <li>Each panel has a <b>reset</b> link.</li>
+        </ul>
+      </section>
+    </div>
+
+    <p class="help-foot">
+      <b>Saving:</b> your game saves itself in this browser every few seconds and picks up where
+      you left off when you come back. <b>💾 Save</b> writes a file you can keep or share, and
+      <b>📂 Load</b> opens one. The right-hand panel has an <b>Overview</b> tab with graphs and controls, and a <b>Log</b> tab with everything that has happened.
+    </p>
+    <p class="help-foot">
+      Every planet comes from its <b>seed</b>. The same seed always makes the same world, and it's
+      in the page address, so you can share a link. Press <kbd>?</kbd> to open this help again.
+    </p>
+  </dialog>
+
+  <main class="layout">
+    <section class="stage" id="stage">
+      <canvas id="globeBase"></canvas>
+      <canvas id="globeOverlay"></canvas>
+
+      <div class="toolbar" id="toolbar" role="group" aria-label="Tools">
+        <button data-tool="inspect" class="on" title="Inspect (1)">🔍 Inspect</button>
+        <button data-tool="seed" title="Drop a new tribe (2)">👣 Tribe</button>
+        <button data-tool="bloom" title="Make the land bloom (3)">🌱 Bloom</button>
+        <button data-tool="meteor" title="Meteor strike (4)">☄️ Meteor</button>
+      </div>
+
+      <div class="viewbar">
+        <label><input type="checkbox" id="autoSpin" checked> Auto-rotate</label>
+        <label><input type="checkbox" id="showNames" checked> Names</label>
+        <label>Overlay
+          <select id="overlaySel">
+            <option value="resources">Resources</option>
+            <option value="territory">Territory</option>
+            <option value="climate">Climate</option>
+            <option value="none">None</option>
+          </select>
+        </label>
+        <button id="resetView">Reset view</button>
+      </div>
+
+      <div class="legend">
+        <span><i style="background:#60c846"></i>Food (fungal groves)</span>
+        <span><i style="background:#fad246"></i>Ore</span>
+        <span><i style="background:#78e1ff"></i>Fish</span>
+        <span><i style="background:#fff"></i>Migrants</span>
+      </div>
+      <div class="hint">Drag to roll the planet · scroll or pinch to zoom</div>
+      <div class="toast" id="toast"></div>
+      <div class="loading" id="loading">Forming planet…</div>
+    </section>
+
+    <aside class="panel">
+      <div class="panel-tabs" role="tablist" aria-label="Side panel">
+        <button role="tab" data-panel="overview" class="on" aria-selected="true">Overview</button>
+        <button role="tab" data-panel="log" aria-selected="false">Log</button>
+      </div>
+      <div class="panel-view" id="viewOverview">
+      <div class="panel-top">
+        <section class="card">
+          <div class="clock" title="The dial goes around once a year: spring, summer, autumn, winter">
+            <canvas id="dial" aria-hidden="true"></canvas>
+            <div>
+              <div class="clock-main" id="clockMain"></div>
+              <div class="clock-sub" id="clockSub"></div>
+            </div>
+          </div>
+          <div class="stats" id="stats"></div>
+          <div class="tabs" id="chartTabs" role="tablist" aria-label="Graphs">
+            <button role="tab" data-chart="pop" class="on" title="Population and settlements">Pop.</button>
+            <button role="tab" data-chart="stores" title="Food, fish and ore in storage">Stores</button>
+            <button role="tab" data-chart="life" title="Births and deaths per year">Life</button>
+            <button role="tab" data-chart="jobs" title="What everyone is doing">Jobs</button>
+            <button role="tab" data-chart="morale" title="Average morale and sulking">Morale</button>
+          </div>
+          <canvas id="chart"></canvas>
+          <div class="chart-key" id="chartKey"></div>
+          <label class="range-row" title="How much history the graph shows">
+            <span>Show</span>
+            <input type="range" id="chartRange" min="0" max="7" step="1" value="0">
+            <span class="range-val" id="chartRangeVal">All time</span>
+          </label>
+        </section>
+      </div>
+      <div class="panel-scroll">
+
+      <section class="card" id="inspectCard">
+        <h2>Inspector</h2>
+        <div id="inspector" class="inspector muted">Click the planet to inspect a place or settlement.</div>
+      </section>
+
+      <section class="card">
+        <h2>Creatures <button class="link" data-reset="creature">reset</button></h2>
+        <div id="creatureSliders" class="sliders"></div>
+      </section>
+
+      <section class="card">
+        <h2>Planet <button class="link" data-reset="planet">reset</button></h2>
+        <div id="planetSliders" class="sliders"></div>
+      </section>
+
+      <section class="card">
+        <h2>Settlements</h2>
+        <ol id="clusterList" class="clusters"></ol>
+      </section>
+
+      </div>
+      </div>
+      <div class="panel-view" id="viewLog" hidden>
+        <div class="log-head"><span id="logCount" class="muted"></span></div>
+        <ul id="log" class="log"></ul>
+      </div>
+    </aside>
+  </main>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
