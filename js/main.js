@@ -4,6 +4,7 @@ import { generateWorld, TERRAIN_NAMES, FOOD_MAX, ORE_MAX, FISH_MAX, T } from './
 import { Simulation, DEFAULT_PARAMS, STATE_NAMES, STATE, FOOD, FISH, ORE, YEAR, SEASONS, yearLabel, dayOfYear } from './sim.js';
 import { Globe } from './globe.js';
 import { hashSeed } from './rng.js';
+import { LEVEL_NAMES, levelName, levelOf, shapeSvg } from './shapes.js';
 
 const TICKS_PER_SEC = 2; // at 1x; a year is 480 ticks, so 4 minutes at 1x
 const MAX_TICKS_PER_FRAME = 60;
@@ -165,7 +166,7 @@ function wireControls() {
   $('resetView').addEventListener('click', () => {
     globe.anim = null;
     globe.zoom = 1;
-    globe.tilt = 0.32;
+    globe.setView(0.32);
     globe.spinVel = 0;
     globe.tiltVel = 0;
     globe.dirty = true;
@@ -260,11 +261,12 @@ function wirePointer() {
       const R = globe.radius;
       const dx = p.x - drag.lx;
       const dy = p.y - drag.ly;
-      globe.rot -= dx / R;
-      globe.setTilt(globe.tilt + dy / R);
+      // Trackball: the globe rolls the way the pointer moves, so it can go
+      // straight over a pole.
+      globe.turn(dx / R, dy / R);
       const now = performance.now();
       const dt = Math.max(1, now - drag.lt) / 1000;
-      drag.vx = 0.7 * drag.vx + 0.3 * (-dx / R / dt);
+      drag.vx = 0.7 * drag.vx + 0.3 * (dx / R / dt);
       drag.vy = 0.7 * drag.vy + 0.3 * (dy / R / dt);
       drag.lt = now;
     }
@@ -363,7 +365,7 @@ function gameSnapshot() {
     params: state.params,
     speed: state.speed,
     overlay: state.overlay,
-    view: { rot: globe.rot, tilt: globe.tilt, zoom: globe.zoom },
+    view: { rot: globe.rot, m: globe.M.slice(), zoom: globe.zoom },
     chartRange: Number($('chartRange').value),
     sim: state.sim.serialize(),
   };
@@ -451,8 +453,13 @@ function loadGame(snap) {
         state.lastOverlayTick = -1;
         globe.setWorld(state.world);
         if (snap.view) {
-          globe.rot = snap.view.rot;
-          globe.tilt = snap.view.tilt;
+          if (Array.isArray(snap.view.m) && snap.view.m.length === 9) {
+            globe.rot = snap.view.rot;
+            globe.M = snap.view.m.slice();
+            globe.tiltDirty = true;
+          } else {
+            globe.setView(snap.view.tilt ?? 0.32, snap.view.rot); // older saves
+          }
           globe.zoom = snap.view.zoom;
           globe.anim = null;
           globe.dirty = true;
@@ -591,12 +598,6 @@ function drawEffects() {
 
 // ---------- side panel ----------
 
-function levelName(pop) {
-  if (pop < 10) return 'Camp';
-  if (pop < 30) return 'Village';
-  if (pop < 70) return 'Town';
-  return 'City';
-}
 
 function fmt(n) {
   n = Math.floor(n);
@@ -646,20 +647,31 @@ function refreshPanel(force) {
   drawChart(sim);
   renderInspector(sim);
 
-  // Settlement list (top 15 by population)
+  // Settlement list: every settlement, biggest first, under a count of each size.
+  // Only rebuilt when a name, size or colour actually changed.
   const list = $('clusterList');
-  const top = alive.slice().sort((a, b) => b.pop - a.pop).slice(0, 15);
-  list.replaceChildren(
-    ...top.map((cl) => {
-      const li = el('li');
-      const dot = el('span', 'dot');
-      dot.style.background = cl.color;
-      li.append(dot, el('span', '', cl.name), el('span', 'lvl', levelName(cl.pop)), el('span', 'pop', String(cl.pop)));
-      li.addEventListener('click', () => selectCluster(cl));
-      return li;
-    }),
-  );
-  if (!top.length) list.replaceChildren(el('li', 'muted', 'No one is left. Drop a tribe with the 👣 tool.'));
+  const top = alive.slice().sort((a, b) => b.pop - a.pop);
+  const sig = top.map((cl) => `${cl.id}:${cl.pop}`).join(',');
+  if (sig !== list.dataset.sig) {
+    list.dataset.sig = sig;
+    const counts = [0, 0, 0, 0];
+    for (const cl of top) counts[levelOf(cl.pop)]++;
+    const plural = ['Camps', 'Villages', 'Towns', 'Cities'];
+    $('clusterCounts').innerHTML = [3, 2, 1, 0]
+      .map((i) => `<span>${shapeSvg(i, '#d9c8bd', 11)}<b>${counts[i]}</b> ${counts[i] === 1 ? LEVEL_NAMES[i] : plural[i]}</span>`)
+      .join('');
+    list.replaceChildren(
+      ...top.map((cl) => {
+        const li = el('li');
+        const dot = el('span', 'dot');
+        dot.innerHTML = shapeSvg(levelOf(cl.pop), cl.color, 12);
+        li.append(dot, el('span', '', cl.name), el('span', 'lvl', levelName(cl.pop)), el('span', 'pop', String(cl.pop)));
+        li.addEventListener('click', () => selectCluster(cl));
+        return li;
+      }),
+    );
+    if (!top.length) list.replaceChildren(el('li', 'muted', 'No one is left. Drop a tribe with the 👣 tool.'));
+  }
 
   // Chronicle
   const logVisible = !$('viewLog').hidden;
@@ -741,12 +753,7 @@ function followCreature(dt) {
   const H = state.world.H;
   const lon = (c.x / W) * Math.PI * 2 - Math.PI;
   const lat = Math.PI / 2 - (c.y / H) * Math.PI;
-  const k = Math.min(1, dt * 4);
-  let d = (lon - globe.rot) % (Math.PI * 2);
-  if (d > Math.PI) d -= Math.PI * 2;
-  if (d < -Math.PI) d += Math.PI * 2;
-  globe.rot += d * k;
-  globe.setTilt(globe.tilt + (Math.max(-1.25, Math.min(1.25, lat)) - globe.tilt) * k);
+  globe.easeTo(lat, lon, Math.min(1, dt * 4));
 }
 
 function selectCreature(c, follow = false) {
@@ -915,11 +922,13 @@ function renderResidents(sim, cl) {
     const li = el('li');
     li.append(el('span', 'rn', c.name), el('span', 'ra', shortAge(sim.tick - c.bornAt)), el('span', 'rd', activity(c)));
     li.title = 'Show ' + personLabel(c);
-    li.addEventListener('click', () => selectCreature(c));
+    li.addEventListener('click', () => selectCreature(c, true)); // show them and follow them
     list.append(li);
   }
   return [el('div', 'subhead', `Residents (${people.length}), oldest first`), list];
 }
+
+let lastInspected = null;
 
 function renderInspector(sim) {
   const box = $('inspector');
@@ -927,7 +936,12 @@ function renderInspector(sim) {
   if (!sel) return;
   box.classList.remove('muted');
   const w = state.world;
-  const oldList = box.querySelector('.residents, .story');
+  // Something new was picked: bring the inspector back into view at the top.
+  const target = sel.c || sel.cl || `${sel.x},${sel.y}`;
+  const isNew = target !== lastInspected;
+  lastInspected = target;
+  if (isNew) document.querySelector('.panel-scroll').scrollTop = 0;
+  const oldList = isNew ? null : box.querySelector('.residents, .story');
   const keepScroll = oldList ? oldList.scrollTop : 0;
   const restoreScroll = () => {
     const l = box.querySelector('.residents, .story');
@@ -943,6 +957,8 @@ function renderInspector(sim) {
     const title = el('div', 'title');
     const sw = el('span', 'swatch');
     sw.style.background = cl.color;
+    sw.style.background = 'none';
+    sw.innerHTML = shapeSvg(levelOf(cl.pop), cl.color, 14);
     title.append(sw, el('span', '', cl.name), el('span', 'muted', cl.alive ? levelName(cl.pop) : 'Ruins'));
     const counts = new Array(STATE_NAMES.length).fill(0);
     let inbound = 0;
@@ -1223,6 +1239,7 @@ function drawChart(sim) {
 // ---------- start ----------
 
 buildSliders();
+$('shapeLegend').innerHTML = LEVEL_NAMES.map((n, i) => `<span>${shapeSvg(i, '#d9c8bd', 11)}${n}</span>`).join('');
 wireControls();
 wireChartTabs();
 wirePanelTabs();

@@ -1,19 +1,110 @@
 // Draws the planet as a lit, rotating 3D globe on a 2D canvas.
 //
-// How it works: for the current tilt and zoom we precompute, for every pixel
-// inside the disc, which latitude it shows and its longitude relative to the
-// spin. Spinning then only shifts longitudes, so each frame is a cheap table
-// lookup into the surface texture. Creatures and settlements are drawn on a
-// second, full-resolution canvas on top.
+// How it works: the view is an orientation matrix M (how the globe has been
+// turned by dragging, like a trackball) followed by a spin `rot` around the
+// planet's own axis. For the current M and zoom we precompute, for every
+// pixel inside the disc, which latitude it shows and its longitude relative
+// to the spin. Spinning then only shifts longitudes, so each frame is a cheap
+// table lookup into the surface texture. Creatures and settlements are drawn
+// on a second, full-resolution canvas on top.
 
 import { TEX_SCALE, FOOD_MAX, ORE_MAX, FISH_MAX, isWalkable } from './world.js';
 import { mulberry32 } from './rng.js';
+import { levelOf, traceShape } from './shapes.js';
 
 const TAU = Math.PI * 2;
 const INV_TAU = 1 / TAU;
 const LIGHT = normalize([-0.55, 0.42, 0.72]);
 const PIXEL_BUDGET = 480000; // max globe-canvas pixels
 const LUT_SIZE = 1 << 16;
+
+// --- Small rotation helpers. Matrices are row-major 3x3 arrays. ---
+
+// Tilt about the screen's horizontal axis: north leans toward the viewer.
+function rotX(a) {
+  const c = Math.cos(a);
+  const s = Math.sin(a);
+  return [1, 0, 0, 0, c, s, 0, -s, c];
+}
+
+// Turn about the planet's own axis (adds `a` to longitudes).
+function rotY(a) {
+  const c = Math.cos(a);
+  const s = Math.sin(a);
+  return [c, 0, s, 0, 1, 0, -s, 0, c];
+}
+
+function mul(a, b) {
+  const o = new Array(9);
+  for (let i = 0; i < 3; i++) {
+    for (let j = 0; j < 3; j++) {
+      o[i * 3 + j] = a[i * 3] * b[j] + a[i * 3 + 1] * b[3 + j] + a[i * 3 + 2] * b[6 + j];
+    }
+  }
+  return o;
+}
+
+// Keep a matrix a clean rotation despite rounding (Gram-Schmidt on rows).
+function orthonormalize(m) {
+  let l = Math.hypot(m[0], m[1], m[2]);
+  m[0] /= l; m[1] /= l; m[2] /= l;
+  const d = m[3] * m[0] + m[4] * m[1] + m[5] * m[2];
+  m[3] -= d * m[0]; m[4] -= d * m[1]; m[5] -= d * m[2];
+  l = Math.hypot(m[3], m[4], m[5]);
+  m[3] /= l; m[4] /= l; m[5] /= l;
+  m[6] = m[1] * m[5] - m[2] * m[4];
+  m[7] = m[2] * m[3] - m[0] * m[5];
+  m[8] = m[0] * m[4] - m[1] * m[3];
+  return m;
+}
+
+function toQuat(m) {
+  const tr = m[0] + m[4] + m[8];
+  let w, x, y, z;
+  if (tr > 0) {
+    const s = Math.sqrt(tr + 1) * 2;
+    w = 0.25 * s; x = (m[7] - m[5]) / s; y = (m[2] - m[6]) / s; z = (m[3] - m[1]) / s;
+  } else if (m[0] > m[4] && m[0] > m[8]) {
+    const s = Math.sqrt(1 + m[0] - m[4] - m[8]) * 2;
+    w = (m[7] - m[5]) / s; x = 0.25 * s; y = (m[1] + m[3]) / s; z = (m[2] + m[6]) / s;
+  } else if (m[4] > m[8]) {
+    const s = Math.sqrt(1 + m[4] - m[0] - m[8]) * 2;
+    w = (m[2] - m[6]) / s; x = (m[1] + m[3]) / s; y = 0.25 * s; z = (m[5] + m[7]) / s;
+  } else {
+    const s = Math.sqrt(1 + m[8] - m[0] - m[4]) * 2;
+    w = (m[3] - m[1]) / s; x = (m[2] + m[6]) / s; y = (m[5] + m[7]) / s; z = 0.25 * s;
+  }
+  return [w, x, y, z];
+}
+
+function fromQuat([w, x, y, z]) {
+  return [
+    1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w),
+    2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w),
+    2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y),
+  ];
+}
+
+function slerp(a, b, t) {
+  let d = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+  if (d < 0) {
+    b = b.map((v) => -v);
+    d = -d;
+  }
+  let ka, kb;
+  if (d > 0.9995) {
+    ka = 1 - t;
+    kb = t;
+  } else {
+    const th = Math.acos(d);
+    const sn = Math.sin(th);
+    ka = Math.sin((1 - t) * th) / sn;
+    kb = Math.sin(t * th) / sn;
+  }
+  const q = [0, 1, 2, 3].map((i) => a[i] * ka + b[i] * kb);
+  const l = Math.hypot(...q);
+  return q.map((v) => v / l);
+}
 
 // atan2 approximation, max error ~0.0002 rad (a surface texel is ~0.006 rad).
 function fastAtan2(y, x) {
@@ -40,9 +131,11 @@ export class Globe {
     this.overlay = overlayCanvas;
     this.bctx = baseCanvas.getContext('2d');
     this.octx = overlayCanvas.getContext('2d');
-    this.rot = 0.4;
-    this.tilt = 0.32;
+    this.rot = 0.4; // spin around the planet's axis
+    this.M = rotX(0.32); // how the globe has been turned (trackball)
     this.zoom = 1;
+    // Drag momentum, in radians per second about the screen's vertical
+    // (spinVel) and horizontal (tiltVel) axes.
     this.spinVel = 0;
     this.tiltVel = 0;
     this.dirty = true;
@@ -147,17 +240,20 @@ export class Globe {
       }
       this.rowLutTH = TH;
     }
-    const ct = Math.cos(this.tilt);
-    const st = Math.sin(this.tilt);
+    const [m0, m1, m2, m3, m4, m5, m6, m7, m8] = this.M;
     const { tU, tV, tW, tLon, tRow, rowLut } = this;
     const half = (LUT_SIZE - 1) / 2;
     for (let k = 0, n = this.n; k < n; k++) {
+      const u = tU[k];
       const v = tV[k];
       const wz = tW[k];
-      const Y = v * ct + wz * st;
-      const Z = wz * ct - v * st;
+      const X = m0 * u + m1 * v + m2 * wz;
+      let Y = m3 * u + m4 * v + m5 * wz;
+      const Z = m6 * u + m7 * v + m8 * wz;
+      if (Y > 1) Y = 1;
+      else if (Y < -1) Y = -1;
       tRow[k] = rowLut[((Y + 1) * half) | 0];
-      tLon[k] = fastAtan2(tU[k], Z) * INV_TAU + 0.5;
+      tLon[k] = fastAtan2(X, Z) * INV_TAU + 0.5;
     }
   }
 
@@ -325,15 +421,51 @@ export class Globe {
   }
 
 
+  // The full orientation (spin included) as a quaternion, and the one that
+  // puts (lat, lon) in the middle with north up.
+  orientation() {
+    return toQuat(mul(rotY(this.rot), this.M));
+  }
+
+  static target(lat, lon) {
+    return toQuat(mul(rotY(lon), rotX(lat)));
+  }
+
+  // Sets M so the full orientation is q, keeping the current spin.
+  setOrientation(q) {
+    this.M = orthonormalize(mul(rotY(-this.rot), fromQuat(q)));
+    this.tiltDirty = true;
+  }
+
+  // Put (lat, lon) in the middle, north up.
+  setView(lat, lon = this.rot) {
+    this.rot = lon;
+    this.M = rotX(lat);
+    this.tiltDirty = true;
+  }
+
+  // Trackball turn: `a` about the screen's vertical axis (drag right),
+  // `b` about its horizontal axis (drag down).
+  turn(a, b) {
+    const ca = Math.cos(a);
+    const sa = Math.sin(a);
+    const turnV = [ca, 0, -sa, 0, 1, 0, sa, 0, ca];
+    this.M = orthonormalize(mul(mul(this.M, turnV), rotX(b)));
+    this.tiltDirty = true;
+  }
+
+  // Move a fraction k of the way toward (lat, lon) in the middle, north up.
+  easeTo(lat, lon, k) {
+    this.setOrientation(slerp(this.orientation(), Globe.target(lat, lon), k));
+  }
+
   flyTo(lat, lon) {
-    let target = lon;
-    let delta = (((target - this.rot) % TAU) + TAU * 1.5) % TAU - Math.PI;
     this.anim = {
       t: 0,
-      fromRot: this.rot,
-      dRot: delta,
-      fromTilt: this.tilt,
-      toTilt: Math.max(-1.25, Math.min(1.25, lat)),
+      from: this.orientation(),
+      to: Globe.target(lat, lon),
+      lat,
+      lon,
       fromZoom: this.zoom,
       toZoom: Math.max(this.zoom, 1.8),
     };
@@ -346,30 +478,23 @@ export class Globe {
       const a = this.anim;
       a.t = Math.min(1, a.t + dt / 1.1);
       const e = a.t < 0.5 ? 4 * a.t ** 3 : 1 - (-2 * a.t + 2) ** 3 / 2;
-      this.rot = a.fromRot + a.dRot * e;
-      this.tilt = a.fromTilt + (a.toTilt - a.fromTilt) * e;
       this.zoom = a.fromZoom + (a.toZoom - a.fromZoom) * e;
-      this.tiltDirty = true;
-      if (a.t >= 1) this.anim = null;
+      if (a.t >= 1) {
+        this.setView(a.lat, a.lon);
+        this.anim = null;
+      } else {
+        this.setOrientation(slerp(a.from, a.to, e));
+      }
       return;
     }
     if (dragging) return;
     if (Math.abs(this.spinVel) > 0.0005 || Math.abs(this.tiltVel) > 0.0005) {
-      this.rot += this.spinVel * dt;
-      this.setTilt(this.tilt + this.tiltVel * dt);
+      this.turn(this.spinVel * dt, this.tiltVel * dt);
       const decay = Math.exp(-dt * 3);
       this.spinVel *= decay;
       this.tiltVel *= decay;
     } else if (autoSpin) {
       this.rot += spinSpeed * 0.15 * dt;
-    }
-  }
-
-  setTilt(t) {
-    const nt = Math.max(-1.35, Math.min(1.35, t));
-    if (nt !== this.tilt) {
-      this.tilt = nt;
-      this.tiltDirty = true;
     }
   }
 
@@ -389,12 +514,12 @@ export class Globe {
     const rr = u * u + v * v;
     if (rr >= 1) return null;
     const wz = Math.sqrt(1 - rr);
-    const ct = Math.cos(this.tilt);
-    const st = Math.sin(this.tilt);
-    const Y = v * ct + wz * st;
-    const Z = -v * st + wz * ct;
-    const lat = Math.asin(Y);
-    const lon = Math.atan2(u, Z) + this.rot;
+    const m = this.M;
+    const X = m[0] * u + m[1] * v + m[2] * wz;
+    const Y = m[3] * u + m[4] * v + m[5] * wz;
+    const Z = m[6] * u + m[7] * v + m[8] * wz;
+    const lat = Math.asin(Math.max(-1, Math.min(1, Y)));
+    const lon = Math.atan2(X, Z) + this.rot;
     const { W, H } = this.world;
     let f = (lon + Math.PI) / TAU;
     f -= Math.floor(f);
@@ -413,9 +538,11 @@ export class Globe {
     const X = cl * Math.sin(lonRel);
     const Y = Math.sin(lat);
     const Z = cl * Math.cos(lonRel);
-    const v = Y * this._ct - Z * this._st;
-    out.w = Y * this._st + Z * this._ct;
-    out.x = this.cssW / 2 + X * this._R;
+    const m = this._M;
+    const u = m[0] * X + m[3] * Y + m[6] * Z;
+    const v = m[1] * X + m[4] * Y + m[7] * Z;
+    out.w = m[2] * X + m[5] * Y + m[8] * Z;
+    out.x = this.cssW / 2 + u * this._R;
     out.y = this.cssH / 2 - v * this._R;
     return out;
   }
@@ -511,8 +638,7 @@ export class Globe {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, this.cssW, this.cssH);
     this._R = this.radius;
-    this._ct = Math.cos(this.tilt);
-    this._st = Math.sin(this.tilt);
+    this._M = this.M;
     const p = { x: 0, y: 0, w: 0 };
     const zs = Math.sqrt(this.zoom);
 
@@ -600,17 +726,17 @@ export class Globe {
       if (p.w < 0.05) continue;
       const r = (2.5 + Math.sqrt(cl.pop) * 0.75) * zs;
       ctx.globalAlpha = Math.min(1, p.w * 4);
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, r, 0, TAU);
+      // Shape shows the size: tent, house, hexagon, castle.
+      traceShape(ctx, levelOf(cl.pop), p.x, p.y, r * 1.1);
       ctx.fillStyle = cl.color;
       ctx.fill();
       ctx.lineWidth = 1.5;
+      ctx.lineJoin = 'round';
       ctx.strokeStyle = 'rgba(20,8,4,0.85)';
       ctx.stroke();
       if (opts.selectedCluster === cl) {
         const pulse = 4 + Math.sin(performance.now() / 200) * 2;
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, r + pulse, 0, TAU);
+        traceShape(ctx, levelOf(cl.pop), p.x, p.y, r * 1.1 + pulse);
         ctx.strokeStyle = '#fff';
         ctx.lineWidth = 1.5;
         ctx.stroke();

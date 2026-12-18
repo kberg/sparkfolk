@@ -23,7 +23,8 @@ folder in the repo settings.
 
 ## Playing
 
-- **Drag** to roll the planet, **scroll / pinch** to zoom. Auto-rotate spins it.
+- **Drag** to roll the planet in any direction, straight over the poles too;
+  **scroll / pinch** to zoom. Auto-rotate spins it. **Reset view** sets north back up.
 - **Tools** (keys 1–4):
   - 🔍 **Inspect**: click a settlement, a creature, or a patch of land to see what's there.
   - 👣 **Tribe**: drop a new tribe of six onto dry land.
@@ -37,7 +38,8 @@ folder in the repo settings.
   resumes on reload. **💾 Save** downloads a `.sparkfolk` file, and **📂 Load** opens one.
   A save holds the seed plus everything that has changed since, so the planet is
   rebuilt from its seed and the game continues exactly where it was.
-- Click a settlement in the **Settlements** list to fly to it.
+- The **Settlements** list shows every settlement, biggest first, under a count of
+  cities, towns, villages and camps. Click one to fly to it.
 - The **seed** is in the URL (`#seed=42`), so a link reproduces the same planet.
 
 ### Sliders
@@ -77,6 +79,8 @@ spin speed.
 - **Creatures** follow a small state machine: rest at home → search (breadth-first
   search within their forage range) → walk → harvest → haul home → deliver. They eat
   from what they carry or from the settlement's store, and die of hunger or old age.
+- **Settlement shapes** show their size: a tent for a camp (under 10), a house for a
+  village (10+), a hexagon for a town (30+) and a castle for a city (70+).
 - **Settlements** store food (which slowly spoils) and ore. Ore builds housing, which
   caps population. Well-fed settlements with free housing have young.
 - **Migration**: crowding, hunger, scarce resources or sheer size build up pressure.

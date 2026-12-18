@@ -47,7 +47,7 @@
       <section>
         <h3>🌍 Moving around</h3>
         <ul>
-          <li><b>Drag</b> to roll the planet. Give it a flick and it keeps spinning.</li>
+          <li><b>Drag</b> to roll the planet any way you like, straight over the poles too. Give it a flick and it keeps rolling. <b>Reset view</b> puts north back on top.</li>
           <li><b>Scroll</b> or <b>pinch</b> to zoom.</li>
           <li>Click a name in <b>Settlements</b> to fly there.</li>
           <li><b>Reset view</b> zooms back out.</li>
@@ -102,7 +102,7 @@
           <li>Settlements store the food and ore that creatures bring home. Stored food slowly spoils.</li>
           <li><b>Ore builds housing.</b> Housing limits how many can live there.</li>
           <li>Well-fed settlements with free housing have young.</li>
-          <li>They grow from <i>Camp</i> to <i>Village</i>, <i>Town</i> and <i>City</i>.</li>
+          <li>They grow from <i>Camp</i> (a tent, under 10 people) to <i>Village</i> (a house, 10+), <i>Town</i> (a hexagon, 30+) and <i>City</i> (a castle, 70+). The shape on the globe shows which.</li>
         </ul>
       </section>
 
@@ -179,6 +179,7 @@
         <span><i style="background:#fad246"></i>Ore</span>
         <span><i style="background:#78e1ff"></i>Fish</span>
         <span><i style="background:#fff"></i>Migrants</span>
+        <span id="shapeLegend" class="shape-legend"></span>
       </div>
       <div class="hint">Drag to roll the planet · scroll or pinch to zoom</div>
       <div class="toast" id="toast"></div>
@@ -236,6 +237,7 @@
 
       <section class="card">
         <h2>Settlements</h2>
+        <div id="clusterCounts" class="cluster-counts"></div>
         <ol id="clusterList" class="clusters"></ol>
       </section>
 
