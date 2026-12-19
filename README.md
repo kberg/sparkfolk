@@ -53,7 +53,8 @@ folder in the repo settings.
 ### Sliders
 
 **Creatures**: birth rate, hunger, lifespan, walking speed, carry capacity,
-forage range, wanderlust (how readily they migrate), and road building.
+forage range, wanderlust (how readily they migrate), trade (how often caravans go
+out), and road building.
 
 **Planet**: resource regrowth, season strength, climate harshness, sea level (raising it floods
 coastal settlements), resource abundance (applies to the next new planet), and wilds
@@ -81,6 +82,9 @@ danger (the daily risk away from roads).
   lost a home, died). Click one to inspect it, or follow it around the globe.
   Turning 10 (rare unless Lifespan is raised) gets a party: fireworks over the
   settlement, and everyone in town or close by stops to play.
+  People get better at the jobs they practise: a year of gathering, fishing, mining or
+  road clearing makes them good at it (1.25× faster, carrying more), three years quite
+  good (1.5×). The person page lists their skills.
 - **Morale** (0–100) rises when a creature is well fed and while it plays, and wears
   down with work and hunger. Creatures resting at home choose between play and work,
   and the lower their morale, the likelier they play. Playing shows as a little spark
@@ -107,7 +111,15 @@ danger (the daily risk away from roads).
 - **Migration**: crowding, hunger, scarce resources or sheer size build up pressure.
   A settlement then picks a promising site at least 10 tiles from any other and sends
   a group of settlers. A settlement with spare ore can build boats to reach other
-  continents.
+  continents. The group shares one boat: they gather at the shore and sail together
+  (after 40 days it leaves without stragglers, who turn back).
+- **Trade caravans**: about every 10 days a settlement with food to spare (more than
+  8 a head) looks for a hungry neighbour (under 2 a head) within about 60 steps on
+  land. It sends 2–3 idle workers carrying double loads of food or fish (drawn with a
+  pack on their backs). They hand it over, bring back ore the neighbour can spare,
+  and walk home. Each delivery cheers both towns and builds **ties** between them,
+  which make later caravans between the pair likelier, so trade routes form. Roads
+  make trips shorter, so towns linked by road trade more.
 - Each settlement keeps a distance map over the land it can reach (roads count as
   shorter), so walking home is just "go downhill" on that map. The maps are refreshed
   a few at a time as roads change.
@@ -135,3 +147,12 @@ sim.seedInitial(3);
 for (let i = 0; i < 4800; i++) sim.step(); // ~10 years
 console.log(sim.creatures.length, 'creatures');
 ```
+
+## Future ideas
+
+- **Family trees**: parents and children on the person page, names passed down,
+  family stories.
+- **Disasters and a chronicle**: droughts, plagues or harsh winters that sweep a
+  region, and a chronicle that records each era.
+- **Rivalries**: crowded neighbours competing over the same fields, maybe even
+  skirmishing.

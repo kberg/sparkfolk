@@ -34,8 +34,9 @@ const S_MIGRATE = 4;
 const S_WANDER = 5;
 const S_PLAY = 6;
 const S_BUILD = 7;
-export const STATE = { IDLE: S_IDLE, GOTO: S_GOTO, HARVEST: S_HARVEST, RETURN: S_RETURN, MIGRATE: S_MIGRATE, WANDER: S_WANDER, PLAY: S_PLAY, BUILD: S_BUILD };
-export const STATE_NAMES = ['Resting', 'Heading out', 'Harvesting', 'Hauling home', 'Migrating', 'Searching', 'Playing', 'Building road'];
+const S_TRADE = 8; // carrying goods to another settlement in a caravan
+export const STATE = { IDLE: S_IDLE, GOTO: S_GOTO, HARVEST: S_HARVEST, RETURN: S_RETURN, MIGRATE: S_MIGRATE, WANDER: S_WANDER, PLAY: S_PLAY, BUILD: S_BUILD, TRADE: S_TRADE };
+export const STATE_NAMES = ['Resting', 'Heading out', 'Harvesting', 'Hauling home', 'Migrating', 'Searching', 'Playing', 'Building road', 'Trading'];
 
 // Morale (0-100). Play and a full belly raise it; work and hunger wear it down.
 const MORALE_START = 70;
@@ -75,7 +76,27 @@ export const AGE_BANDS = 10; // age heatmap rows: 0..8 years, then 9+
 const METEOR_R = 2; // meteor crater and blast radius, in tiles
 const BLOOM_R = 3; // bloom radius, in tiles
 const PARTY_AGE = 10 * YEAR;
-const HUNGRY = 55; // above this, people drop everything to go find food // a 10th birthday gets a party with fireworks
+const HUNGRY = 55;
+// Trade caravans: a settlement with food to spare sends a few workers to carry
+// it to a hungry neighbour, and they bring spare ore back.
+const TRADE_EVERY = 40; // a settlement looks for someone to help every ~10 days
+const TRADE_RICH = 8; // food per person to have some to spare
+const TRADE_POOR = 2; // food per person below which a neighbour needs help
+const TRADE_RANGE = 60; // the farthest a caravan goes, in steps over open ground
+const BARTER_TICKS = 12; // 3 days at the neighbour's doing the trading (only this counts as practice)
+// Skill from practice: time spent on a job (walking out, working, hauling
+// home) makes people better at it. 1 year makes them good (1.25x), 3 years
+// quite good (1.5x): they work faster and carry more.
+const SKILL_JOBS = { [FOOD]: 'food', [FISH]: 'fish', [ORE]: 'ore', [ROAD]: 'roads' };
+export const SKILL_NAMES = { food: 'Gathering food', fish: 'Fishing', ore: 'Mining ore', roads: 'Clearing roads', trade: 'Trading' };
+export function skillLevel(ticks) {
+  const y = ticks / YEAR;
+  return 1 + 0.25 * Math.min(1, y) + 0.25 * Math.max(0, Math.min(1, (y - 1) / 2));
+}
+export function skillName(ticks) {
+  const y = ticks / YEAR;
+  return y >= 3 ? 'Quite good' : y >= 1 ? 'Good' : 'Learning';
+} // above this, people drop everything to go find food // a 10th birthday gets a party with fireworks
 
 export const DEFAULT_PARAMS = {
   // creatures
@@ -87,6 +108,7 @@ export const DEFAULT_PARAMS = {
   vision: 14,
   migration: 1,
   roads: 1,
+  trade: 1,
   // planet
   regrowth: 1,
   seasons: 0.5,
@@ -626,6 +648,7 @@ export class Simulation {
       born: cl.name,
       bornAt: this.tick - age,
       done: { food: 0, fish: 0, ore: 0, trips: 0, dist: 0, roads: 0 },
+      practice: { food: 0, fish: 0, ore: 0, roads: 0, trade: 0 }, // ticks spent on each job
       story: [],
       x: x + 0.5 + (this.rand() - 0.5) * 0.4,
       y: y + 0.5 + (this.rand() - 0.5) * 0.4,
@@ -729,7 +752,7 @@ export class Simulation {
       fish += cl.fish;
       ore += cl.ore;
     }
-    const jobs = { farming: 0, fishing: 0, mining: 0, building: 0, migrating: 0, playing: 0, other: 0 };
+    const jobs = { farming: 0, fishing: 0, mining: 0, building: 0, trading: 0, migrating: 0, playing: 0, other: 0 };
     let moraleSum = 0;
     let sulking = 0;
     const ages = new Array(AGE_BANDS).fill(0); // people aged 0, 1, ... 9+ years
@@ -741,6 +764,7 @@ export class Simulation {
       if (c.state === S_MIGRATE) jobs.migrating++;
       else if (c.state === S_PLAY) jobs.playing++;
       else if (c.state === S_BUILD || (c.state === S_GOTO && c.jobType === ROAD)) jobs.building++;
+      else if (c.state === S_TRADE) jobs.trading++;
       else if (c.state === S_GOTO || c.state === S_HARVEST || (c.state === S_RETURN && c.carry > 0)) {
         if (c.jobType === FOOD) jobs.farming++;
         else if (c.jobType === FISH) jobs.fishing++;
@@ -808,7 +832,28 @@ export class Simulation {
   }
 
   harvestTime(c, type) {
-    return Math.ceil(HARVEST_TIME[type] / this.climate().speed[this.rowOf(c)]);
+    return Math.ceil(HARVEST_TIME[type] / this.climate().speed[this.rowOf(c)] / this.skill(c, type));
+  }
+
+  // How good this person is at a job (1 = beginner, up to 1.5).
+  skill(c, type) {
+    const k = SKILL_JOBS[type];
+    return k && c.practice ? skillLevel(c.practice[k]) : 1;
+  }
+
+  // How much they can carry on this kind of job.
+  carryFor(c, type) {
+    return Math.max(1, Math.floor(this.params.carry * this.skill(c, type)));
+  }
+
+  practise(c, key = null) {
+    const k = key || SKILL_JOBS[c.jobType];
+    if (!k) return;
+    const pr = c.practice || (c.practice = { food: 0, fish: 0, ore: 0, roads: 0 });
+    const before = pr[k] || 0;
+    pr[k] = before + 1;
+    if (before === YEAR - 1) this.story(c, `Got good at ${SKILL_NAMES[k].toLowerCase()}`);
+    else if (before === 3 * YEAR - 1) this.story(c, `Became quite good at ${SKILL_NAMES[k].toLowerCase()}`);
   }
 
   climateName(y) {
@@ -917,6 +962,10 @@ export class Simulation {
     if (c.age > c.maxAge) return this.kill(c, 'old');
     if (p.wilds > 0 && this.rand() < WILDS_RISK * p.wilds && this.inWilds(c)) return this.kill(c, 'wilds');
 
+    if (
+      c.state === S_GOTO || c.state === S_HARVEST || c.state === S_BUILD ||
+      (c.state === S_RETURN && c.carry > 0 && c.carryType === c.jobType)
+    ) this.practise(c);
     switch (c.state) {
       case S_IDLE: return this.doIdle(c);
       case S_GOTO: return this.doGoto(c);
@@ -926,6 +975,7 @@ export class Simulation {
       case S_WANDER: return this.doWander(c);
       case S_PLAY: return this.doPlay(c);
       case S_BUILD: return this.doBuild(c);
+      case S_TRADE: return this.doTrade(c);
     }
   }
 
@@ -1157,7 +1207,7 @@ export class Simulation {
     if (--c.timer > 0) return;
     const i = this.tileOf(c);
     const type = c.jobType;
-    const room = Math.max(0, Math.floor(this.params.carry) - (c.carryType === type ? c.carry : 0));
+    const room = Math.max(0, this.carryFor(c, type) - (c.carryType === type ? c.carry : 0));
     let amt = 0;
     if (type === FISH) {
       // Fish from the shore, working the neighbouring waters until full.
@@ -1351,12 +1401,154 @@ export class Simulation {
       }
 
       this.tryMigrate(cl);
+      this.tryTrade(cl);
 
       if (cl.pop === 0 && this.tick - cl.founded > 30 && !this.groups.some((g) => g.cluster === cl && g.remaining > 0)) {
         this.destroyCluster(cl, `${cl.name} has been abandoned.`, 'death');
       }
     }
     this.groups = this.groups.filter((g) => g.remaining > 0);
+  }
+
+  clusterById(id) {
+    for (const cl of this.clusters) if (cl.id === id) return cl;
+    return null;
+  }
+
+  // Send a caravan of food (or fish) to the neighbour that needs it most.
+  tryTrade(cl) {
+    const p = this.params;
+    if (p.trade <= 0 || cl.pop < 6 || this.tick < (cl.nextTrade || 0)) return;
+    cl.nextTrade = this.tick + Math.round(TRADE_EVERY / p.trade) + Math.floor(this.rand() * 8);
+    const spare = this.edible(cl) - TRADE_RICH * cl.pop;
+    if (spare < 12) return;
+    // Who is already getting a caravan from us?
+    const busy = new Set();
+    for (const c of this.creatures) if (c.alive && c.trade && c.trade.from === cl.id) busy.add(c.trade.to);
+    let best = null;
+    let bestScore = 0;
+    for (const o of this.clusters) {
+      if (!o.alive || o === cl || busy.has(o.id)) continue;
+      const need = TRADE_POOR * o.pop - this.edible(o);
+      if (need <= 0) continue;
+      const d = cl.field[o.idx];
+      if (d === FAR || d > TRADE_RANGE * STEP_COST) continue;
+      const ties = (cl.ties && cl.ties[o.id]) || 0;
+      const score = (need / (1 + d / (20 * STEP_COST))) * (1 + Math.min(ties, 20) * 0.1);
+      if (score > bestScore) {
+        bestScore = score;
+        best = o;
+      }
+    }
+    if (!best) return;
+    const crew = this.creatures.filter((c) => c.alive && c.cluster === cl && c.state === S_IDLE && !c.order && c.sulk <= 0 && c.hunger < 50);
+    if (crew.length < 2) return;
+    const path = this.findPath(cl.idx, best.idx, false);
+    if (!path || !path.length) return;
+    const type = cl.food >= cl.fish ? FOOD : FISH;
+    const n = Math.min(crew.length, 2 + (this.rand() < 0.5 ? 1 : 0));
+    let sent = 0;
+    for (let k = 0; k < n; k++) {
+      const c = crew[k];
+      const have = type === FOOD ? cl.food : cl.fish;
+      // A double load, more for practised traders.
+      const trader = c.practice ? skillLevel(c.practice.trade || 0) : 1;
+      const load = Math.min(Math.floor(this.params.carry * 2 * trader), Math.floor(Math.min(have, spare - sent)));
+      if (load < 1) break;
+      if (type === FOOD) cl.food -= load;
+      else cl.fish -= load;
+      sent += load;
+      c.carry = load;
+      c.carryType = type;
+      c.trade = { from: cl.id, to: best.id, back: false, lead: k === 0 };
+      c.state = S_TRADE;
+      c.path = path;
+      c.pathI = 0;
+      c.next = -1;
+      c.harvestAt = -1;
+      this.story(c, `Carried ${load} ${type === FOOD ? 'food' : 'fish'} to ${best.name} in a caravan`);
+    }
+    if (!sent) return;
+    cl.tradeSent = (cl.tradeSent || 0) + 1;
+    this.log(`A caravan leaves ${cl.name} for ${best.name} with ${sent} ${type === FOOD ? 'food' : 'fish'}.`, 'info');
+  }
+
+  doTrade(c) {
+    const tr = c.trade;
+    if (!tr || !c.path) return this.endTrade(c);
+    if (c.pathI >= c.path.length) {
+      if (tr.back) return this.tradeHome(c);
+      // At the neighbour's: a few days of bartering before heading home.
+      if (tr.barter === undefined) tr.barter = BARTER_TICKS;
+      if (tr.barter > 0) {
+        tr.barter--;
+        this.practise(c, 'trade');
+        return;
+      }
+      return this.tradeArrive(c);
+    }
+    const next = c.path[c.pathI];
+    if (!this.walkable(next)) return this.endTrade(c); // the way is gone
+    if (this.moveTo(c, next)) c.pathI++;
+  }
+
+  // At the neighbour's: hand over the goods, pick up spare ore, head home.
+  tradeArrive(c) {
+    const tr = c.trade;
+    const to = this.clusterById(tr.to);
+    const from = this.clusterById(tr.from);
+    if (to && to.alive) {
+      const amt = c.carry;
+      if (c.carryType === FOOD) to.food += amt;
+      else if (c.carryType === FISH) to.fish += amt;
+      c.carry = 0;
+      c.carryType = 0;
+      to.tradeGot = (to.tradeGot || 0) + (tr.lead ? 1 : 0);
+      // Friendship grows both ways.
+      if (from) {
+        (to.ties || (to.ties = {}))[from.id] = ((to.ties && to.ties[from.id]) || 0) + 1;
+        (from.ties || (from.ties = {}))[to.id] = ((from.ties && from.ties[to.id]) || 0) + 1;
+      }
+      c.morale = Math.min(100, c.morale + 6); // it feels good to help
+      if (tr.lead) {
+        for (const o of this.creatures) {
+          if (o.alive && o.cluster === to && o.state !== S_MIGRATE) o.morale = Math.min(100, o.morale + 8);
+        }
+        this.log(`${to.name} welcomes a caravan from ${from ? from.name : 'afar'}.`, 'info');
+      }
+      // Bring back ore they can spare.
+      const extra = Math.floor(to.ore - (10 + to.pop * 0.5));
+      if (extra >= 1) {
+        const take = Math.min(extra, this.carryFor(c, ORE));
+        to.ore -= take;
+        c.carry = take;
+        c.carryType = ORE;
+      }
+    }
+    tr.back = true;
+    c.path = c.path.slice().reverse();
+    c.pathI = 0;
+    c.next = -1;
+  }
+
+  tradeHome(c) {
+    const home = c.cluster;
+    if (home && home.alive) {
+      this.deposit(c, home);
+      c.trade = null;
+      c.path = null;
+      c.state = S_IDLE;
+      c.timer = 4;
+      return;
+    }
+    this.endTrade(c);
+  }
+
+  // Something went wrong (a town gone, the way cut): find a home nearby.
+  endTrade(c) {
+    c.trade = null;
+    c.path = null;
+    this.rehome(c);
   }
 
   tryMigrate(cl) {
@@ -1466,7 +1658,8 @@ export class Simulation {
       if (--c.forage === 0) this.forageOnRoute(c);
       return;
     }
-    if (c.hunger > 60 && !this.hasMeal(c) && this.tick >= (c.nextForage || 0)) {
+    const boatLeaving = g.departAt !== undefined && g.boardAt === c.pathI;
+    if (c.hunger > 60 && !boatLeaving && !this.hasMeal(c) && this.tick >= (c.nextForage || 0)) {
       c.nextForage = this.tick + 8; // don't look every tick
       if (this.forageSpot(this.tileOf(c))) {
         c.forage = 6;
@@ -1477,7 +1670,48 @@ export class Simulation {
     const next = c.path[c.pathI];
     const t = this.world.terrain[next];
     if (t === T.ICE || (t === T.WATER && !g.boat)) return this.arrive(c);
+    // At the water's edge the group shares one boat: wait for everyone.
+    if (t === T.WATER && c.aboard !== c.pathI && this.world.terrain[this.tileOf(c)] !== T.WATER && !this.readyToSail(c, g)) return;
     if (this.moveTo(c, next)) c.pathI++;
+  }
+
+  // Boarding: the boat waits at the shore until the whole group is aboard,
+  // then they all set off on the same tick (so they travel together).
+  // After 40 days it leaves without stragglers, who then head back.
+  readyToSail(c, g) {
+    const k = c.pathI;
+    const gone = g.sailed && g.sailed.some((s) => s.k === k && this.tick > s.at);
+    if (gone) {
+      // Missed the boat.
+      this.story(c, 'Missed the boat and turned back');
+      c.path = null;
+      this.rehome(c);
+      return false;
+    }
+    if (g.departAt !== undefined && g.boardAt === k && this.tick >= g.departAt) {
+      c.aboard = k; // on the boat: no more waiting at this shore
+      return true;
+    }
+    if (g.departAt !== undefined && g.boardAt === k) return false;
+    if (g.boardAt !== k) {
+      g.boardAt = k;
+      g.waitFrom = this.tick;
+      g.departAt = undefined;
+    }
+    if (this.tick % 4 !== 0) return false;
+    let all = true;
+    for (const o of this.creatures) {
+      if (!o.alive || (o.group !== g && o.order !== g)) continue;
+      if (o.group !== g || o.state !== S_MIGRATE || o.pathI !== k || o.forage > 0) {
+        all = false;
+        break;
+      }
+    }
+    if (all || this.tick - g.waitFrom > 160) {
+      g.departAt = this.tick + 1;
+      (g.sailed || (g.sailed = [])).push({ k, at: g.departAt });
+    }
+    return false;
   }
 
   hasMeal(c) {
@@ -1822,6 +2056,8 @@ export class Simulation {
         c.done = { food: 0, fish: 0, ore: 0, trips: 0, dist: 0, roads: 0 };
         c.story = [];
       }
+      // Saves from before skills: start everyone as a beginner.
+      if (!c.practice) c.practice = { food: 0, fish: 0, ore: 0, roads: 0, trade: 0 };
     }
     for (const c of data.creatures) {
       if (c.morale === undefined) {

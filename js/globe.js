@@ -8,7 +8,7 @@
 // table lookup into the surface texture. Creatures and settlements are drawn
 // on a second, full-resolution canvas on top.
 
-import { TEX_SCALE, FOOD_MAX, ORE_MAX, FISH_MAX, isWalkable } from './world.js';
+import { TEX_SCALE, FOOD_MAX, ORE_MAX, FISH_MAX, isWalkable, T } from './world.js';
 import { mulberry32 } from './rng.js';
 import { levelOf, traceShape } from './shapes.js';
 
@@ -361,22 +361,42 @@ export class Globe {
       }
     }
     this.composite(mode !== 'none');
-    this.collectRoads();
+    this.collectRoads(sim);
   }
 
   // Roads as a list of segments joining the middles of neighbouring road
   // tiles (each pair once), drawn as smooth lines every frame.
-  collectRoads() {
+  collectRoads(sim) {
     const { road, W, H } = this.world;
     const segs = [];
     if (road) {
+      // Roads start at a settlement: join each road tile next to a settlement's
+      // own tile to it, so the first stretch out of town is a track, not a dot.
+      const towns = new Map();
+      for (const cl of (sim && sim.clusters) || []) if (cl.alive) towns.set(cl.y * W + cl.x, cl);
+      const touchesTown = (x, y) => {
+        let hit = false;
+        for (let dy = -1; dy <= 1; dy++) {
+          const ny = y + dy;
+          if (ny < 0 || ny >= H) continue;
+          for (let dx = -1; dx <= 1; dx++) {
+            if (!dx && !dy) continue;
+            const nx = (x + dx + W) % W;
+            if (towns.has(ny * W + nx) && road[ny * W + nx] <= 0) {
+              segs.push(x + 0.5, y + 0.5, x + dx + 0.5, ny + 0.5, road[y * W + x]);
+              hit = true;
+            }
+          }
+        }
+        return hit;
+      };
       const DXS = [1, 1, 0, -1];
       const DYS = [0, 1, 1, 1];
       for (let y = 0; y < H; y++) {
         for (let x = 0; x < W; x++) {
           const v = road[y * W + x];
           if (v <= 0) continue;
-          let joined = false;
+          let joined = touchesTown(x, y);
           for (let k = 0; k < 4; k++) {
             const ny = y + DYS[k];
             if (ny >= H) continue;
@@ -680,7 +700,7 @@ export class Globe {
     if (segs && segs.length) {
       const q = { x: 0, y: 0, w: 0 };
       const pxPerTile = (TAU * this._R) / this.world.W;
-      ctx.lineWidth = Math.max(1.2, pxPerTile * 0.24);
+      const rw = Math.max(1.2, pxPerTile * 0.24); // road width
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
       // Three passes by freshness, so each is one path.
@@ -700,8 +720,21 @@ export class Globe {
           any = true;
         }
         if (!any) continue;
-        ctx.strokeStyle = `rgba(236, 210, 160, ${alpha})`;
+        // A packed-earth track: a soft dark shoulder, a muted earthy bed, and a
+        // faint broken line down the middle where feet wear it smooth.
+        ctx.strokeStyle = `rgba(48, 28, 16, ${(0.3 * alpha).toFixed(3)})`;
+        ctx.lineWidth = rw * 1.9;
         ctx.stroke();
+        ctx.strokeStyle = `rgba(150, 112, 78, ${(0.7 * alpha).toFixed(3)})`;
+        ctx.lineWidth = rw;
+        ctx.stroke();
+        if (rw > 2.2) {
+          ctx.setLineDash([rw * 0.9, rw * 1.1]);
+          ctx.strokeStyle = `rgba(222, 196, 156, ${(0.5 * alpha).toFixed(3)})`;
+          ctx.lineWidth = rw * 0.3;
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
       }
       ctx.lineCap = 'butt';
     }
@@ -738,16 +771,33 @@ export class Globe {
     const blend = opts.blend ?? 1;
     const ds = Math.max(2.2, 1.9 * Math.pow(this.zoom, 0.6));
     let lastColor = null;
+    // Settlers out on the water share a boat: draw one per group, crew aboard.
+    const { W: tw, terrain } = sim.world;
+    const afloat = (c) =>
+      c.state === 4 && c.group && c.group.boat && terrain[Math.floor(c.y) * tw + (Math.floor(c.x) % tw)] === T.WATER;
+    const boats = new Map();
+    for (const c of sim.creatures) {
+      if (!c.alive || !afloat(c)) continue;
+      const b = boats.get(c.group);
+      if (b) b.crew++;
+      else boats.set(c.group, { c, crew: 1 });
+    }
+    for (const b of boats.values()) {
+      this.projectCreature(b.c, blend, p);
+      if (p.w < 0.02) continue;
+      drawBoat(ctx, p.x, p.y, ds, b.crew);
+    }
+
     // Dark backing so the dots read against bright terrain.
     ctx.fillStyle = 'rgba(15,6,4,0.75)';
     for (const c of sim.creatures) {
-      if (!c.alive) continue;
+      if (!c.alive || afloat(c)) continue;
       this.projectCreature(c, blend, p);
       if (p.w < 0.02) continue;
       ctx.fillRect(p.x - ds / 2 - 0.8, p.y - ds / 2 - 0.8, ds + 1.6, ds + 1.6);
     }
     for (const c of sim.creatures) {
-      if (!c.alive) continue;
+      if (!c.alive || afloat(c)) continue;
       this.projectCreature(c, blend, p);
       if (p.w < 0.02) continue;
       let color;
@@ -825,6 +875,20 @@ export class Globe {
       drawSpark(ctx, p.x, p.y, now + c.id * 0.61, Math.max(1, Math.min(1.8, zs)), c.id);
     }
 
+    // Caravan traders carry a pack on their backs: food green, fish blue, ore gold.
+    const packColor = ['#ccc', '#8fd46b', '#ffd25a', '#6cc3ff'];
+    for (const c of sim.creatures) {
+      if (!c.alive || c.state !== 8) continue;
+      this.projectCreature(c, blend, p);
+      if (p.w < 0.05) continue;
+      const s = Math.max(3.4, ds * 1.3);
+      const bob = Math.sin(now * 8 + c.id) * 0.5;
+      ctx.fillStyle = 'rgba(15,6,4,0.9)';
+      ctx.fillRect(p.x - s / 2 - 0.8, p.y - ds / 2 - s - 1.6 + bob, s + 1.6, s + 1.6);
+      ctx.fillStyle = packColor[c.carryType] || '#d8b48a';
+      ctx.fillRect(p.x - s / 2, p.y - ds / 2 - s - 0.8 + bob, s, s);
+    }
+
     // Road builders get a little pick that swings as they work.
     const pk = Math.max(1, Math.min(1.7, zs));
     for (const c of sim.creatures) {
@@ -845,6 +909,58 @@ export class Globe {
       ctx.stroke();
     }
   }
+}
+
+// A little sailing boat with its crew as dots on deck. `ds` is the dot size.
+function drawBoat(ctx, x, y, dot, crew) {
+  const ds = Math.max(3.6, dot * 1.4); // the boat's unit size: visible even zoomed out
+  const n = Math.min(crew, 7);
+  const gap = ds * 1.25;
+  const half = Math.max(ds * 2.2, ((n - 1) * gap) / 2 + ds * 1.6);
+  const hullH = ds * 1.3;
+  const deck = y + ds * 0.3;
+  ctx.save();
+  ctx.lineJoin = 'round';
+  // hull
+  ctx.beginPath();
+  ctx.moveTo(x - half - ds * 0.7, deck);
+  ctx.lineTo(x + half + ds * 0.7, deck);
+  ctx.lineTo(x + half - ds * 0.3, deck + hullH);
+  ctx.lineTo(x - half + ds * 0.3, deck + hullH);
+  ctx.closePath();
+  ctx.fillStyle = '#8a5a34';
+  ctx.fill();
+  ctx.lineWidth = 1.2;
+  ctx.strokeStyle = 'rgba(20,8,4,0.9)';
+  ctx.stroke();
+  // mast and sail
+  const mastH = ds * 4.2;
+  ctx.beginPath();
+  ctx.moveTo(x, deck);
+  ctx.lineTo(x, deck - mastH);
+  ctx.strokeStyle = '#3a2414';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(x + 0.6, deck - mastH);
+  ctx.lineTo(x + 0.6 + mastH * 0.62, deck - ds * 1.1);
+  ctx.lineTo(x + 0.6, deck - ds * 1.1);
+  ctx.closePath();
+  ctx.fillStyle = '#f4ece0';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(20,8,4,0.7)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  // crew, standing in a row on deck
+  const cs = ds * 0.8; // crew dot size
+  for (let k = 0; k < n; k++) {
+    const cx = x + (k - (n - 1) / 2) * gap;
+    ctx.fillStyle = 'rgba(15,6,4,0.85)';
+    ctx.fillRect(cx - cs / 2 - 0.7, deck - cs - 0.7, cs + 1.4, cs + 1.4);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(cx - cs / 2, deck - cs, cs, cs);
+  }
+  ctx.restore();
 }
 
 // A little four-pointed star that twinkles, circles and shifts colour, with a

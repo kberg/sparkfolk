@@ -2,7 +2,7 @@
 
 import { makeZip, readZip, isZip } from './zip.js';
 import { generateWorld, TERRAIN_NAMES, FOOD_MAX, ORE_MAX, FISH_MAX, T } from './world.js';
-import { Simulation, DEFAULT_PARAMS, STATE_NAMES, STATE, FOOD, FISH, ORE, ROAD, ROAD_TO, YEAR, AGE_BANDS, SEASONS, yearLabel, dayOfYear } from './sim.js';
+import { Simulation, DEFAULT_PARAMS, STATE_NAMES, STATE, FOOD, FISH, ORE, ROAD, ROAD_TO, YEAR, AGE_BANDS, SKILL_NAMES, skillName, skillLevel, SEASONS, yearLabel, dayOfYear } from './sim.js';
 import { Globe } from './globe.js';
 import { hashSeed } from './rng.js';
 import { LEVEL_NAMES, levelName, levelOf, shapeSvg } from './shapes.js';
@@ -19,6 +19,7 @@ const SLIDERS = [
   { group: 'creature', key: 'carry', label: 'Carry capacity', min: 1, max: 12, step: 1, fmt: (v) => v + ' units', help: 'How much one trip can bring home.' },
   { group: 'creature', key: 'vision', label: 'Forage range', min: 4, max: 30, step: 1, fmt: (v) => v + ' tiles', help: 'How far they will search for resources.' },
   { group: 'creature', key: 'migration', label: 'Wanderlust', min: 0, max: 3, step: 0.1, fmt: (v) => (v === 0 ? 'never leave' : v.toFixed(1) + '×'), help: 'Willingness to leave and found new settlements.' },
+  { group: 'creature', key: 'trade', label: 'Trade', min: 0, max: 2, step: 0.1, fmt: (v) => (v === 0 ? 'none' : v.toFixed(1) + '×'), help: 'How often settlements with food to spare send caravans to hungry neighbours.' },
   { group: 'creature', key: 'roads', label: 'Road building', min: 0, max: 2, step: 0.1, fmt: (v) => (v === 0 ? 'none' : v.toFixed(1) + '×'), help: 'How eagerly people with food to spare clear roads where many feet go.' },
   { group: 'planet', key: 'regrowth', label: 'Resource regrowth', min: 0, max: 4, step: 0.1, fmt: (v) => v.toFixed(1) + '×', help: 'How fast food and ore come back after harvest.' },
   { group: 'planet', key: 'seasons', label: 'Season strength', min: 0, max: 1, step: 0.05, fmt: (v) => Math.round(v * 100) + '%', help: 'Growth swings between summer and winter.' },
@@ -1034,6 +1035,14 @@ function activity(c) {
       return `Playing in ${home} ✨`;
     case STATE.BUILD:
       return `Clearing the road from ${home} to the ${ROAD_TO[c.roadTo] || 'fields'} ⛏`;
+    case STATE.TRADE: {
+      const tr = c.trade;
+      const other = tr && state.sim.clusterById(tr.to);
+      const there = other ? other.name : 'a neighbour';
+      if (tr && !tr.back && tr.barter > 0) return `Caravan: trading in ${there} 🤝`;
+      if (tr && tr.back) return c.carry > 0 ? `Caravan: bringing ${c.carry} ${RES_NAME[c.carryType]} home from ${there}` : `Caravan: walking home from ${there}`;
+      return `Caravan: taking ${c.carry} ${RES_NAME[c.carryType]} to ${there} 🎒`;
+    }
     default:
       return '';
   }
@@ -1089,6 +1098,19 @@ function renderCreature(sim, c, box) {
       ['Loads brought home', fmt(d.trips)],
       ['Distance walked', `${fmt(d.dist)} tiles`],
     ]),
+  );
+  // Skills: practice at each job, best first (only jobs they've done).
+  const pr = c.practice || {};
+  const skills = Object.keys(SKILL_NAMES)
+    .filter((k) => pr[k] > 0)
+    .sort((a, b) => pr[b] - pr[a])
+    .map((k) => [
+      SKILL_NAMES[k],
+      `${skillName(pr[k])} · ${(pr[k] / YEAR).toFixed(1)}y · ${skillLevel(pr[k]).toFixed(2)}×`,
+    ]);
+  parts.push(
+    el('div', 'subhead', 'Skills'),
+    skills.length ? table(skills) : el('div', 'muted', 'No practice at any job yet.'),
     el('div', 'subhead', 'Life story'),
   );
   const story = el('ul', 'story');
@@ -1131,6 +1153,17 @@ function renderResidents(sim, cl) {
     list.append(li);
   }
   return [el('div', 'subhead', `Residents (${people.length}), oldest first`), list];
+}
+
+// A settlement's closest trade partners (by caravans between them).
+function tradePartners(cl) {
+  const ties = Object.entries(cl.ties || {})
+    .map(([id, n]) => [state.sim.clusterById(Number(id)), n])
+    .filter(([o]) => o && o.alive)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 3);
+  if (!ties.length) return [];
+  return [['Trade partners', ties.map(([o, n]) => `${o.name} (${n})`).join(', ')]];
 }
 
 let lastInspected = null;
@@ -1197,6 +1230,8 @@ function renderInspector(sim) {
         ['Born here', String(cl.births)],
         ['Peak population', String(cl.peak)],
         ['Road tiles cleared', String(cl.roadsBuilt || 0)],
+        ['Caravans sent · received', `${cl.tradeSent || 0} · ${cl.tradeGot || 0}`],
+        ...tradePartners(cl),
         ...((cl.roadPlans || []).length
           ? cl.roadPlans.map((pl) => [
               `Road to ${ROAD_TO[pl.type] || 'fields'}`,
@@ -1282,6 +1317,7 @@ const CHARTS = {
     { key: 'fishing', label: 'Fishing', color: '#78e1ff' },
     { key: 'mining', label: 'Mining', color: '#fad246' },
     { key: 'building', label: 'Building', color: '#e6c89a' },
+    { key: 'trading', label: 'Trading', color: '#c9a2ff' },
     { key: 'migrating', label: 'Migrating', color: '#ffffff' },
     { key: 'playing', label: 'Playing', color: '#ff8ad8' },
   ],
