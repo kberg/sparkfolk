@@ -45,7 +45,7 @@ folder in the repo settings.
   since routes home are recalculated fresh on load.)
 - The **Settlements** list shows every settlement, biggest first, under a count of
   cities, towns, villages and camps. Click one to fly to it.
-- The **seed** is in the URL (`#seed=42`), so a link reproduces the same planet.
+- The **seed** shows in the top bar: the same seed always makes the same planet.
 - **New planet…** asks first: name the planet, pick a seed (🎲 rolls either one),
   and confirm, since it replaces the current planet. The name shows in the top bar
   and is kept in saves.
@@ -84,7 +84,8 @@ danger (the daily risk away from roads).
   settlement, and everyone in town or close by stops to play.
   People get better at the jobs they practise: a year of gathering, fishing, mining or
   road clearing makes them good at it (1.25× faster, carrying more), three years quite
-  good (1.5×). The person page lists their skills.
+  good (1.5×). Trading counts only the days spent bartering, so its bar is lower: 6
+  days (about two trips) to be good, 18 to be quite good. The person page lists their skills.
 - **Morale** (0–100) rises when a creature is well fed and while it plays, and wears
   down with work and hunger. Creatures resting at home choose between play and work,
   and the lower their morale, the likelier they play. Playing shows as a little spark

@@ -75,8 +75,8 @@ const MAX_CREATURES = 5000;
 export const AGE_BANDS = 10; // age heatmap rows: 0..8 years, then 9+
 const METEOR_R = 2; // meteor crater and blast radius, in tiles
 const BLOOM_R = 3; // bloom radius, in tiles
-const PARTY_AGE = 10 * YEAR;
-const HUNGRY = 55;
+const PARTY_AGE = 10 * YEAR; // a 10th birthday gets a party with fireworks
+const HUNGRY = 55; // above this, people drop everything to go find food
 // Trade caravans: a settlement with food to spare sends a few workers to carry
 // it to a hungry neighbour, and they bring spare ore back.
 const TRADE_EVERY = 40; // a settlement looks for someone to help every ~10 days
@@ -86,17 +86,27 @@ const TRADE_RANGE = 60; // the farthest a caravan goes, in steps over open groun
 const BARTER_TICKS = 12; // 3 days at the neighbour's doing the trading (only this counts as practice)
 // Skill from practice: time spent on a job (walking out, working, hauling
 // home) makes people better at it. 1 year makes them good (1.25x), 3 years
-// quite good (1.5x): they work faster and carry more.
+// quite good (1.5x): they work faster and carry more. Trading counts only the
+// bartering itself, so it has a much lower bar: 6 days good, 18 quite good.
 const SKILL_JOBS = { [FOOD]: 'food', [FISH]: 'fish', [ORE]: 'ore', [ROAD]: 'roads' };
 export const SKILL_NAMES = { food: 'Gathering food', fish: 'Fishing', ore: 'Mining ore', roads: 'Clearing roads', trade: 'Trading' };
-export function skillLevel(ticks) {
-  const y = ticks / YEAR;
+const SKILL_GOOD = { trade: 6 * 4 }; // ticks of practice to be good, if not a year (trading: 6 days, about two trips)
+// Practice in "good units": 1 = good, 3 = quite good.
+function skillUnits(ticks, key) {
+  return (ticks || 0) / (SKILL_GOOD[key] || YEAR);
+}
+export function skillLevel(ticks, key) {
+  const y = skillUnits(ticks, key);
   return 1 + 0.25 * Math.min(1, y) + 0.25 * Math.max(0, Math.min(1, (y - 1) / 2));
 }
-export function skillName(ticks) {
-  const y = ticks / YEAR;
+export function skillName(ticks, key) {
+  const y = skillUnits(ticks, key);
   return y >= 3 ? 'Quite good' : y >= 1 ? 'Good' : 'Learning';
-} // above this, people drop everything to go find food // a 10th birthday gets a party with fireworks
+}
+// Practice time in words: days for trading, years for the rest.
+export function practiceText(ticks, key) {
+  return SKILL_GOOD[key] ? `${Math.round(ticks / 4)}d` : `${(ticks / YEAR).toFixed(1)}y`;
+}
 
 export const DEFAULT_PARAMS = {
   // creatures
@@ -838,7 +848,7 @@ export class Simulation {
   // How good this person is at a job (1 = beginner, up to 1.5).
   skill(c, type) {
     const k = SKILL_JOBS[type];
-    return k && c.practice ? skillLevel(c.practice[k]) : 1;
+    return k && c.practice ? skillLevel(c.practice[k], k) : 1;
   }
 
   // How much they can carry on this kind of job.
@@ -852,8 +862,9 @@ export class Simulation {
     const pr = c.practice || (c.practice = { food: 0, fish: 0, ore: 0, roads: 0 });
     const before = pr[k] || 0;
     pr[k] = before + 1;
-    if (before === YEAR - 1) this.story(c, `Got good at ${SKILL_NAMES[k].toLowerCase()}`);
-    else if (before === 3 * YEAR - 1) this.story(c, `Became quite good at ${SKILL_NAMES[k].toLowerCase()}`);
+    const was = skillName(before, k);
+    const now = skillName(before + 1, k);
+    if (now !== was) this.story(c, now === 'Good' ? `Got good at ${SKILL_NAMES[k].toLowerCase()}` : `Became quite good at ${SKILL_NAMES[k].toLowerCase()}`);
   }
 
   climateName(y) {
@@ -1452,7 +1463,7 @@ export class Simulation {
       const c = crew[k];
       const have = type === FOOD ? cl.food : cl.fish;
       // A double load, more for practised traders.
-      const trader = c.practice ? skillLevel(c.practice.trade || 0) : 1;
+      const trader = c.practice ? skillLevel(c.practice.trade, 'trade') : 1;
       const load = Math.min(Math.floor(this.params.carry * 2 * trader), Math.floor(Math.min(have, spare - sent)));
       if (load < 1) break;
       if (type === FOOD) cl.food -= load;

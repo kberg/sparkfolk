@@ -2,7 +2,7 @@
 
 import { makeZip, readZip, isZip } from './zip.js';
 import { generateWorld, TERRAIN_NAMES, FOOD_MAX, ORE_MAX, FISH_MAX, T } from './world.js';
-import { Simulation, DEFAULT_PARAMS, STATE_NAMES, STATE, FOOD, FISH, ORE, ROAD, ROAD_TO, YEAR, AGE_BANDS, SKILL_NAMES, skillName, skillLevel, SEASONS, yearLabel, dayOfYear } from './sim.js';
+import { Simulation, DEFAULT_PARAMS, STATE_NAMES, STATE, FOOD, FISH, ORE, ROAD, ROAD_TO, YEAR, AGE_BANDS, SKILL_NAMES, skillName, skillLevel, practiceText, SEASONS, yearLabel, dayOfYear } from './sim.js';
 import { Globe } from './globe.js';
 import { hashSeed } from './rng.js';
 import { LEVEL_NAMES, levelName, levelOf, shapeSvg } from './shapes.js';
@@ -75,7 +75,7 @@ function newPlanet(seedText) {
     showSeed(seedText);
     showName(pendingName || randomPlanetName());
     pendingName = null;
-    history.replaceState(null, '', '#seed=' + encodeURIComponent(seedText));
+    setTimeout(autosave, 0); // save at once, so an early reload keeps this planet
     $('loading').classList.remove('show');
     refreshPanel(true);
   }, 30);
@@ -610,7 +610,6 @@ function loadGame(snap) {
         const seedText = snap.seedText || String(state.seed);
         showSeed(seedText);
         showName(snap.planetName || '');
-        history.replaceState(null, '', '#seed=' + encodeURIComponent(seedText));
         refreshPanel(true);
         resolve();
       } catch (err) {
@@ -1106,7 +1105,7 @@ function renderCreature(sim, c, box) {
     .sort((a, b) => pr[b] - pr[a])
     .map((k) => [
       SKILL_NAMES[k],
-      `${skillName(pr[k])} · ${(pr[k] / YEAR).toFixed(1)}y · ${skillLevel(pr[k]).toFixed(2)}×`,
+      `${skillName(pr[k], k)} · ${practiceText(pr[k], k)} · ${skillLevel(pr[k], k).toFixed(2)}×`,
     ]);
   parts.push(
     el('div', 'subhead', 'Skills'),
@@ -1664,9 +1663,11 @@ wireSaving();
 startUp();
 requestAnimationFrame(frame);
 
-// Resume the autosaved game, unless the address asks for a different planet.
+// Resume the autosaved game, unless the address asks for a different planet
+// (old links carried a #seed=; it's used once and then cleared from the address).
 async function startUp() {
   const hashSeedText = new URLSearchParams(location.hash.slice(1)).get('seed');
+  if (location.hash) history.replaceState(null, '', location.pathname + location.search);
   const saved = await readAutosave();
   if (saved && (!hashSeedText || hashSeedText === saved.seedText)) {
     try {
