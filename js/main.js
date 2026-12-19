@@ -87,7 +87,28 @@ function showSpin() {
   $('spinVal').textContent = state.params.spin.toFixed(1) + '×';
 }
 
+// Auto-rotate on or off is remembered in this browser across refreshes.
+const SPIN_KEY = 'sparkfolk-autospin';
+function setAutoSpin(on) {
+  $('autoSpin').checked = on;
+  rememberAutoSpin();
+}
+function rememberAutoSpin() {
+  try {
+    localStorage.setItem(SPIN_KEY, $('autoSpin').checked ? '1' : '0');
+  } catch {
+    // Storage can be blocked; it just won't be remembered.
+  }
+}
+
 function wireSpin() {
+  try {
+    const saved = localStorage.getItem(SPIN_KEY);
+    if (saved !== null) $('autoSpin').checked = saved === '1';
+  } catch {
+    // Storage can be blocked; keep the default.
+  }
+  $('autoSpin').addEventListener('change', rememberAutoSpin);
   $('spinSpeed').addEventListener('input', (e) => {
     state.params.spin = Number(e.target.value);
     showSpin();
@@ -944,7 +965,7 @@ function selectCluster(cl) {
   const lat = Math.PI / 2 - ((cl.y + 0.5) / state.world.H) * Math.PI;
   const lon = ((cl.x + 0.5) / state.world.W) * Math.PI * 2 - Math.PI;
   globe.flyTo(lat, lon);
-  $('autoSpin').checked = false;
+  setAutoSpin(false);
   refreshPanel(true);
 }
 
@@ -997,6 +1018,7 @@ function activity(c) {
     case STATE.RETURN:
       return c.carry > 0 ? `Hauling ${c.carry} ${RES_NAME[c.carryType]} home to ${home}` : `Walking home to ${home}`;
     case STATE.MIGRATE:
+      if (c.forage > 0) return 'Stopping to find food on the way';
       return c.group && c.group.boat ? 'Migrating by boat with settlers' : 'Migrating with settlers';
     case STATE.WANDER:
       return 'Searching for food';

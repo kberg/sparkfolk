@@ -1461,11 +1461,63 @@ export class Simulation {
 
   doMigrate(c) {
     const g = c.group;
+    // Hungry with nothing left to eat: stop and gather or fish close by.
+    if (c.forage > 0) {
+      if (--c.forage === 0) this.forageOnRoute(c);
+      return;
+    }
+    if (c.hunger > 60 && !this.hasMeal(c) && this.tick >= (c.nextForage || 0)) {
+      c.nextForage = this.tick + 8; // don't look every tick
+      if (this.forageSpot(this.tileOf(c))) {
+        c.forage = 6;
+        return;
+      }
+    }
     if (c.pathI >= c.path.length) return this.arrive(c);
     const next = c.path[c.pathI];
     const t = this.world.terrain[next];
     if (t === T.ICE || (t === T.WATER && !g.boat)) return this.arrive(c);
     if (this.moveTo(c, next)) c.pathI++;
+  }
+
+  hasMeal(c) {
+    return c.carry >= 1 && (c.carryType === FOOD || c.carryType === FISH);
+  }
+
+  // Food on this tile or the 8 around it, or fish in the waters next to it.
+  forageSpot(i) {
+    const { W, H, food } = this.world;
+    if (!this.walkable(i)) return null; // out on a boat
+    const x = i % W;
+    const y = (i / W) | 0;
+    for (let dy = -1; dy <= 1; dy++) {
+      const ny = y + dy;
+      if (ny < 0 || ny >= H) continue;
+      for (let dx = -1; dx <= 1; dx++) {
+        const j = ny * W + ((x + dx + W) % W);
+        if (this.walkable(j) && food[j] >= 1) return { type: FOOD, i: j };
+      }
+    }
+    const w = this.fishNear(i);
+    return w >= 0 ? { type: FISH, i: w } : null;
+  }
+
+  forageOnRoute(c) {
+    const spot = this.forageSpot(this.tileOf(c));
+    if (!spot) return;
+    const store = spot.type === FOOD ? this.world.food : this.world.fish;
+    const amt = Math.min(Math.max(1, Math.floor(this.params.carry)), Math.floor(store[spot.i]));
+    if (amt < 1) return;
+    store[spot.i] -= amt;
+    if (c.carryType !== spot.type) c.carry = 0;
+    c.carry += amt;
+    c.carryType = spot.type;
+    if (c.done) c.done[spot.type === FOOD ? 'food' : 'fish'] += amt;
+    while (c.hunger > 30 && this.hasMeal(c)) this.eatCarried(c);
+    if (!c.foraged) {
+      c.foraged = true;
+      this.story(c, spot.type === FISH ? 'Fished along the way to stay fed' : 'Foraged along the way to stay fed');
+    }
   }
 
   arrive(c) {
@@ -1492,6 +1544,8 @@ export class Simulation {
       founder ? `Founded ${g.cluster.name}` : g.newTown ? `Helped settle ${g.cluster.name}` : `Settled in ${g.cluster.name}`,
     );
     c.cluster = g.cluster;
+    // Journey's end: settling in lifts their spirits (founding a town most of all).
+    c.morale = Math.min(100, c.morale + (founder ? 30 : 20));
     this.deposit(c, g.cluster);
     c.state = S_RETURN;
     c.next = -1;
