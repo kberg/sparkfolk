@@ -1386,6 +1386,31 @@ function seriesValues(hist, s) {
   });
 }
 
+// Graph scale: linear, or logarithmic (log(1 + v), so zero still sits on the
+// bottom line) when Log scale is ticked. Remembered in this browser.
+const LOG_KEY = 'sparkfolk-chartlog';
+let chartLog = false;
+function chartY(val, max, top, bottom) {
+  const f = chartLog ? Math.log1p(Math.max(0, val)) / Math.log1p(max) : val / max;
+  return bottom - f * (bottom - top);
+}
+function wireChartLog() {
+  try {
+    chartLog = localStorage.getItem(LOG_KEY) === '1';
+  } catch {
+    // Storage can be blocked; start linear.
+  }
+  $('chartLog').checked = chartLog;
+  $('chartLog').addEventListener('change', (e) => {
+    chartLog = e.target.checked;
+    try {
+      localStorage.setItem(LOG_KEY, chartLog ? '1' : '0');
+    } catch {
+      // Not remembered, but still works.
+    }
+  });
+}
+
 function drawChart(sim) {
   const c = $('chart');
   const dpr = window.devicePixelRatio || 1;
@@ -1464,9 +1489,25 @@ function drawChart(sim) {
   const X = (t) => ((t - t0) / span) * (w - 2) + 1;
   const heat = chartTab === 'pop';
   if (heat) drawAgeHeatmap(ctx, hist, X, top, bottom);
+  if (chartLog) {
+    // Faint guide lines at 10, 100, 1000... on the left scale.
+    ctx.font = '9px system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    for (let g = 10; g < maxL; g *= 10) {
+      const gy = Math.round(chartY(g, maxL, top, bottom)) + 0.5;
+      ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(0, gy);
+      ctx.lineTo(w, gy);
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(232,216,206,0.45)';
+      ctx.fillText(fmt(g), 3, gy - 2);
+    }
+  }
   for (const s of series) {
     const max = s.right ? maxR : maxL;
-    const Y = (v) => bottom - (v / max) * (bottom - top);
+    const Y = (v) => chartY(v, max, top, bottom);
     ctx.beginPath();
     s.vals.forEach((v, i) => {
       const x = X(hist[i].t);
@@ -1578,7 +1619,7 @@ function chartPick() {
     const val = s.vals[i];
     if (val === undefined) continue;
     const max = s.right ? v.maxR : v.maxL;
-    const y = bottom - (val / max) * (bottom - top);
+    const y = chartY(val, max, top, bottom);
     const d = Math.abs(y - chartHover.y);
     if (!best || d < best.d) best = { s, val, y, d };
   }
@@ -1655,6 +1696,7 @@ wireSpin();
 $('shapeLegend').innerHTML = LEVEL_NAMES.map((n, i) => `<span>${shapeSvg(i, '#d9c8bd', 11)}${n}</span>`).join('');
 wireControls();
 wireChartTabs();
+wireChartLog();
 wireChartHover();
 wirePanelTabs();
 wirePointer();

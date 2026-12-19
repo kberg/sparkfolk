@@ -168,6 +168,7 @@ svg.shape { display: inline-block; vertical-align: middle; overflow: visible; }
 #chartRange::-moz-range-thumb {
   width: 12px; height: 12px; border-radius: 50%; background: var(--accent); border: 2px solid #f1e6df;
 }
+.log-row { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); margin-top: 6px; cursor: pointer; }
 .range-row .range-val { min-width: 74px; text-align: right; color: var(--accent-2); font-variant-numeric: tabular-nums; }
 .chart-key { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 11px; color: var(--muted); margin-top: 4px; }
 .chart-key i { display: inline-block; width: 10px; height: 3px; border-radius: 2px; margin-right: 5px; vertical-align: 2px; }
