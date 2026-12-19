@@ -30,8 +30,8 @@ const SLIDERS = [
 const TOOLS = {
   inspect: { radius: 0 },
   seed: { radius: 1.5, color: 'rgba(160,255,160,0.9)' },
-  bloom: { radius: 5, color: 'rgba(120,230,110,0.9)' },
-  meteor: { radius: 4, color: 'rgba(255,120,80,0.95)' },
+  bloom: { radius: 3, color: 'rgba(120,230,110,0.9)' },
+  meteor: { radius: 2, color: 'rgba(255,120,80,0.95)' },
 };
 
 const $ = (id) => document.getElementById(id);
@@ -70,7 +70,9 @@ function newPlanet(seedText) {
     state.effects = [];
     state.lastOverlayTick = -1;
     globe.setWorld(state.world);
-    $('seedInput').value = seedText;
+    showSeed(seedText);
+    showName(pendingName || randomPlanetName());
+    pendingName = null;
     history.replaceState(null, '', '#seed=' + encodeURIComponent(seedText));
     $('loading').classList.remove('show');
     refreshPanel(true);
@@ -168,10 +170,29 @@ function wireControls() {
   document.querySelectorAll('#speedSeg button').forEach((b) =>
     b.addEventListener('click', () => setSpeed(Number(b.dataset.speed))),
   );
-  $('newBtn').addEventListener('click', () => newPlanet($('seedInput').value || randomSeedText()));
-  $('randomBtn').addEventListener('click', () => newPlanet(randomSeedText()));
-  $('seedInput').addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') newPlanet($('seedInput').value || randomSeedText());
+  wireTribeDialog();
+  // New planet asks first, in a popup with a name, the seed and dice to roll them.
+  const newDlg = $('newDialog');
+  $('newBtn').addEventListener('click', () => {
+    $('newName').value = randomPlanetName();
+    $('newSeed').value = randomSeedText();
+    newDlg.showModal();
+    $('newName').select();
+  });
+  $('nameRollBtn').addEventListener('click', () => {
+    $('newName').value = randomPlanetName();
+    $('newName').focus();
+  });
+  $('rollBtn').addEventListener('click', () => {
+    $('newSeed').value = randomSeedText();
+    $('newSeed').focus();
+  });
+  $('newCancel').addEventListener('click', () => newDlg.close());
+  $('newForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    newDlg.close();
+    pendingName = $('newName').value.trim() || randomPlanetName();
+    newPlanet($('newSeed').value.trim() || randomSeedText());
   });
   document.querySelectorAll('#toolbar button').forEach((b) => b.addEventListener('click', () => setTool(b.dataset.tool)));
   $('overlaySel').addEventListener('change', (e) => {
@@ -212,12 +233,13 @@ function wireControls() {
 
   window.addEventListener('keydown', (e) => {
     if (e.target.tagName === 'INPUT' && e.target.type === 'text') return;
+    if ($('newDialog').open || $('tribeDialog').open) return;
     if (e.key === '?' || e.key === 'h') {
       if (help.open) help.close();
       else help.showModal();
       return;
     }
-    if (help.open) return;
+    if (help.open || $('newDialog').open) return;
     if (e.code === 'Space') {
       e.preventDefault();
       setRunning(!state.running);
@@ -228,6 +250,27 @@ function wireControls() {
   });
 
   window.addEventListener('resize', () => globe.resize());
+}
+
+// The current planet's seed and name, shown in the top bar.
+function showSeed(text) {
+  state.seedText = text;
+  $('seedShow').textContent = text;
+}
+
+function showName(name) {
+  state.planetName = name || '';
+  $('planetShow').textContent = state.planetName ? `🪐 ${state.planetName}` : '';
+  document.title = state.planetName ? `${state.planetName} — Sparkfolk` : 'Sparkfolk — a planet population simulator';
+}
+
+let pendingName = null; // the name chosen in the New planet popup
+
+const PLANET_A = ['Ver', 'Ost', 'Kal', 'Mir', 'Tor', 'Zan', 'Eld', 'Qua', 'Run', 'Sil', 'Bry', 'Ix', 'Ul', 'Dra', 'Nem', 'Ora'];
+const PLANET_B = ['ana', 'ion', 'ara', 'eth', 'is', 'onia', 'ux', 'ora', 'yn', 'ella', 'os', 'ith', 'une', 'ax', 'ea', 'ar'];
+function randomPlanetName() {
+  const pick = (a) => a[Math.floor(Math.random() * a.length)];
+  return pick(PLANET_A) + pick(PLANET_B);
 }
 
 function randomSeedText() {
@@ -356,8 +399,14 @@ function handleClick(sx, sy) {
     return;
   }
   let err = null;
-  if (state.tool === 'seed') err = sim.toolSeed(t.x, t.y);
-  else if (state.tool === 'bloom') err = sim.toolBloom(t.x, t.y);
+  if (state.tool === 'seed') {
+    // Ask for the tribe's name first (the game suggests one).
+    err = sim.seedProblem(t.x, t.y);
+    if (!err) {
+      askTribeName(t);
+      return;
+    }
+  } else if (state.tool === 'bloom') err = sim.toolBloom(t.x, t.y);
   else if (state.tool === 'meteor') err = sim.toolMeteor(t.x, t.y);
   if (err) {
     toast(err);
@@ -366,6 +415,40 @@ function handleClick(sx, sy) {
   state.effects.push({ x: t.x + 0.5, y: t.y + 0.5, t: 0, kind: state.tool });
   state.lastOverlayTick = -1;
   refreshPanel(true);
+}
+
+// The Seed tool's popup: name the tribe, then they land.
+let tribeSpot = null;
+function askTribeName(t) {
+  tribeSpot = t;
+  $('tribeName').value = state.sim.suggestName();
+  $('tribeDialog').showModal();
+  $('tribeName').select();
+}
+
+function wireTribeDialog() {
+  const dlg = $('tribeDialog');
+  $('tribeRollBtn').addEventListener('click', () => {
+    $('tribeName').value = state.sim.suggestName();
+    $('tribeName').focus();
+  });
+  $('tribeCancel').addEventListener('click', () => dlg.close());
+  $('tribeForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    dlg.close();
+    const t = tribeSpot;
+    tribeSpot = null;
+    if (!t) return;
+    const name = $('tribeName').value.trim().slice(0, 30) || state.sim.suggestName();
+    const err = state.sim.toolSeed(t.x, t.y, name);
+    if (err) {
+      toast(err);
+      return;
+    }
+    state.effects.push({ x: t.x + 0.5, y: t.y + 0.5, t: 0, kind: 'seed' });
+    state.lastOverlayTick = -1;
+    refreshPanel(true);
+  });
 }
 
 // ---------- saving and loading ----------
@@ -383,7 +466,8 @@ function gameSnapshot() {
   return {
     app: 'sparkfolk',
     v: 1,
-    seedText: $('seedInput').value,
+    seedText: state.seedText,
+    planetName: state.planetName,
     params: state.params,
     speed: state.speed,
     overlay: state.overlay,
@@ -439,7 +523,7 @@ async function saveToFile() {
   const year = Math.floor(state.sim.tick / YEAR) + 1;
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/gzip' }));
-  a.download = `sparkfolk-${($('seedInput').value || 'planet').replace(/[^\w-]+/g, '_')}-year${year}.sparkfolk`;
+  a.download = `sparkfolk-${(state.planetName || state.seedText || 'planet').replace(/[^\w-]+/g, '_')}-year${year}.sparkfolk`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   toast('Game saved to a file.', true);
@@ -494,7 +578,8 @@ function loadGame(snap) {
         }
         if (snap.speed) setSpeed(snap.speed);
         const seedText = snap.seedText || String(state.seed);
-        $('seedInput').value = seedText;
+        showSeed(seedText);
+        showName(snap.planetName || '');
         history.replaceState(null, '', '#seed=' + encodeURIComponent(seedText));
         refreshPanel(true);
         resolve();
@@ -618,13 +703,14 @@ function drawEffects() {
     if (fx.kind === 'meteor' && k < 0.25) {
       ctx.fillStyle = `rgba(255,230,180,${0.9 * (1 - k / 0.25)})`;
       ctx.beginPath();
-      ctx.arc(p.x, p.y, pxPerTile * 3 * (0.5 + k * 3), 0, Math.PI * 2);
+      ctx.arc(p.x, p.y, pxPerTile * 1.5 * (0.5 + k * 3), 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.strokeStyle = `rgba(${color},${1 - k})`;
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.arc(p.x, p.y, pxPerTile * (1 + k * 7), 0, Math.PI * 2);
+    const reach = (TOOLS[fx.kind] && TOOLS[fx.kind].radius) || 4;
+    ctx.arc(p.x, p.y, pxPerTile * (1 + k * reach * 1.7), 0, Math.PI * 2);
     ctx.stroke();
   }
 }
@@ -1390,6 +1476,7 @@ function drawAgeHeatmap(ctx, hist, X, top, bottom) {
     const x0 = i === 0 ? X(p.t) : (X(hist[i - 1].t) + X(p.t)) / 2;
     const x1 = i === hist.length - 1 ? X(p.t) + 1 : (X(p.t) + X(hist[i + 1].t)) / 2;
     for (let b = 0; b < AGE_BANDS; b++) {
+      if (!p.ages[b]) continue; // nobody this age: leave it blank
       ctx.fillStyle = heatColor(Math.sqrt(p.ages[b] / p.pop / maxShare));
       ctx.fillRect(Math.floor(x0), bottom - (b + 1) * rowH, Math.ceil(x1 - x0) + 1, rowH + 0.5);
     }

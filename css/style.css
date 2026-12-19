@@ -39,7 +39,29 @@ select { background: #2a1d1e; border: 1px solid var(--line); border-radius: 6px;
 .seg { display: flex; gap: 4px; }
 .seg button { padding: 5px 8px; }
 .seed { font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
-.seed input { width: 110px; background: #120c0d; border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
+.seed b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.new-dialog {
+  width: min(420px, 92vw); background: var(--panel); color: var(--text);
+  border: 1px solid var(--line); border-radius: 14px; padding: 20px 22px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.6);
+}
+.new-dialog::backdrop { background: rgba(5, 2, 3, 0.65); backdrop-filter: blur(2px); }
+.new-dialog h2 { margin: 0 0 14px; color: var(--accent-2); font-size: 18px; }
+.new-seed { display: grid; grid-template-columns: 48px 1fr auto; align-items: center; gap: 8px; font-size: 14px; margin-bottom: 8px; }
+.new-seed > input { min-width: 0; }
+.planet-name { font-weight: 600; color: var(--text); }
+.planet-name:empty { display: none; }
+.new-seed input {
+  flex: 1; background: #120c0d; border: 1px solid var(--line); border-radius: 6px;
+  padding: 6px 9px; font-size: 15px;
+}
+.new-seed button { font-size: 18px; padding: 3px 10px; }
+.new-dialog .hint-text { color: var(--muted); font-size: 12px; margin: 8px 0 12px; }
+.new-dialog .warn {
+  background: #3a2216; border: 1px solid #6b3a22; border-radius: 8px;
+  padding: 8px 10px; font-size: 13px; line-height: 1.45; margin: 0 0 16px;
+}
+.dlg-buttons { display: flex; justify-content: flex-end; gap: 8px; }
 
 .layout { flex: 1; display: flex; min-height: 0; }
 .stage { position: relative; flex: 1; min-width: 0; overflow: hidden; background: var(--bg); }

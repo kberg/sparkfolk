@@ -22,9 +22,9 @@
       </div>
     </div>
     <div class="group">
-      <label class="seed">Seed <input id="seedInput" type="text" spellcheck="false"></label>
-      <button id="newBtn">New planet</button>
-      <button id="randomBtn" title="New planet with a random seed">🎲</button>
+      <span class="planet-name" id="planetShow" title="This planet's name"></span>
+      <span class="seed" title="This planet's seed: the same seed always makes the same planet">Seed <b id="seedShow"></b></span>
+      <button id="newBtn" title="Make a new planet (asks first)">New planet…</button>
     </div>
     <div class="group">
       <button id="saveBtn" title="Save this game to a file (it also autosaves in this browser)">💾 Save</button>
@@ -33,6 +33,41 @@
     </div>
     <button id="helpBtn" class="help-btn" title="How it works (?)" aria-label="Help">?</button>
   </header>
+
+  <dialog id="tribeDialog" class="new-dialog" aria-labelledby="tribeTitle">
+    <form method="dialog" id="tribeForm">
+      <h2 id="tribeTitle">A new tribe arrives</h2>
+      <label class="new-seed">Name
+        <input id="tribeName" type="text" spellcheck="false" autocomplete="off" maxlength="30">
+        <button type="button" id="tribeRollBtn" title="Suggest another name">🎲</button>
+      </label>
+      <p class="hint-text">Six settlers will land here and found a camp with this name.</p>
+      <div class="dlg-buttons">
+        <button type="button" id="tribeCancel">Cancel</button>
+        <button type="submit" class="primary">Found it</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="newDialog" class="new-dialog" aria-labelledby="newTitle">
+    <form method="dialog" id="newForm">
+      <h2 id="newTitle">New planet</h2>
+      <label class="new-seed">Name
+        <input id="newName" type="text" spellcheck="false" autocomplete="off" maxlength="40" placeholder="Name your planet">
+        <button type="button" id="nameRollBtn" title="Suggest another name">🎲</button>
+      </label>
+      <label class="new-seed">Seed
+        <input id="newSeed" type="text" spellcheck="false" autocomplete="off">
+        <button type="button" id="rollBtn" title="Roll a random seed">🎲</button>
+      </label>
+      <p class="hint-text">The same seed always makes the same planet. Roll the die for a random one.</p>
+      <p class="warn">⚠️ This replaces your current planet and everyone on it. Use <b>💾 Save</b> first if you want to keep it.</p>
+      <div class="dlg-buttons">
+        <button type="button" id="newCancel">Cancel</button>
+        <button type="submit" id="newCreate" class="primary">Create planet</button>
+      </div>
+    </form>
+  </dialog>
 
   <dialog id="helpDialog" class="help-dialog">
     <form method="dialog" class="help-close"><button aria-label="Close help">✕</button></form>
@@ -132,7 +167,7 @@
         <h3>🛠 Your tools</h3>
         <ul>
           <li><kbd>1</kbd> <b>Inspect</b>: click a settlement, a creature, or land to see details.</li>
-          <li><kbd>2</kbd> <b>Tribe</b>: drop six new creatures onto dry land.</li>
+          <li><kbd>2</kbd> <b>Tribe</b>: drop six new creatures onto dry land. You get to name their camp first.</li>
           <li><kbd>3</kbd> <b>Bloom</b>: make an area fertile and full of food.</li>
           <li><kbd>4</kbd> <b>Meteor</b>: destroys everything it hits, roads included, and leaves a crater, but the crater is rich in ore. Settlements nearby are shaken, and their people's morale drops.</li>
         </ul>

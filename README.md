@@ -28,7 +28,7 @@ folder in the repo settings.
   how fast. **Reset view** sets north back up.
 - **Tools** (keys 1–4):
   - 🔍 **Inspect**: click a settlement, a creature, or a patch of land to see what's there.
-  - 👣 **Tribe**: drop a new tribe of six onto dry land.
+  - 👣 **Tribe**: drop a new tribe of six onto dry land. You name it first (a name is suggested).
   - 🌱 **Bloom**: make an area fertile.
   - ☄️ **Meteor**: wipes out what it hits (roads too), leaves a crater, and seeds the ground
     with ore. Settlements within 20 tiles are shaken: their people lose up to 40 morale.
@@ -45,6 +45,9 @@ folder in the repo settings.
 - The **Settlements** list shows every settlement, biggest first, under a count of
   cities, towns, villages and camps. Click one to fly to it.
 - The **seed** is in the URL (`#seed=42`), so a link reproduces the same planet.
+- **New planet…** asks first: name the planet, pick a seed (🎲 rolls either one),
+  and confirm, since it replaces the current planet. The name shows in the top bar
+  and is kept in saves.
 
 ### Sliders
 

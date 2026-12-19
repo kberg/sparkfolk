@@ -72,7 +72,10 @@ const FISH_VALUE = FISH_HUNGER / FOOD_HUNGER; // one fish counts as this much fo
 const HARVEST_TIME = [0, 6, 6, 3, 60]; // by job type; fishing is quick, clearing a road takes ~15 days
 const MAX_CREATURES = 5000;
 export const AGE_BANDS = 10; // age heatmap rows: 0..8 years, then 9+
-const PARTY_AGE = 10 * YEAR; // a 10th birthday gets a party with fireworks
+const METEOR_R = 2; // meteor crater and blast radius, in tiles
+const BLOOM_R = 3; // bloom radius, in tiles
+const PARTY_AGE = 10 * YEAR;
+const HUNGRY = 55; // above this, people drop everything to go find food // a 10th birthday gets a party with fireworks
 
 export const DEFAULT_PARAMS = {
   // creatures
@@ -584,12 +587,13 @@ export class Simulation {
 
   // ---------- creation ----------
 
-  createCluster(x, y, parent = null) {
+  createCluster(x, y, parent = null, name = null) {
     const id = this.nextClusterId++;
     const hue = (id * 137.508 + 190) % 360;
+    if (name) this.usedNames.add(name);
     const cl = {
       id,
-      name: this.newName(),
+      name: name || this.newName(),
       x, y,
       idx: y * this.world.W + x,
       hue,
@@ -649,8 +653,8 @@ export class Simulation {
     return c;
   }
 
-  foundTribe(x, y, n, food, quiet = false) {
-    const cl = this.createCluster(x, y);
+  foundTribe(x, y, n, food, quiet = false, name = null) {
+    const cl = this.createCluster(x, y, null, name);
     cl.food = food;
     for (let k = 0; k < n; k++) {
       this.spawnCreature(cl, x, y, Math.floor(this.rand() * YEAR * 2), `Arrived with the first settlers of ${cl.name}`);
@@ -1004,6 +1008,8 @@ export class Simulation {
     if (--c.timer > 0) return;
     if (c.hunger > 40 && !this.skipsMeal(c)) this.eatFromStore(c, cl);
     if (c.order) return this.departMigration(c);
+    // Hungry people (still hungry after the store) go straight for food.
+    if (c.hunger > HUNGRY) return this.chooseJob(c, true);
     // Play or work? The glummer they are, the likelier they play - unless
     // the settlement is close to running out of food and they're coping.
     const famine = this.edible(cl) < cl.pop && c.morale > 30;
@@ -1087,18 +1093,21 @@ export class Simulation {
     c.next = -1;
   }
 
-  chooseJob(c) {
+  chooseJob(c, hungry = false) {
     const cl = c.cluster;
     const ratio = this.edible(cl) / Math.max(1, cl.pop);
     let pFood = ratio < 3 ? 0.9 : ratio > 12 ? 0.3 : 0.65;
     // With plenty of ore in store, nobody mines - not even for lack of food.
-    const oreFull = cl.ore > 10 + cl.pop * 0.5;
-    if (oreFull) pFood = 1;
+    // Hungry people only look for food, and will go a bit farther for it.
+    const noOre = hungry || cl.ore > 10 + cl.pop * 0.5;
+    if (noOre) pFood = 1;
     const here = this.tileOf(c);
     const radius = Math.round(this.params.vision);
     const wantFood = this.rand() < pFood;
     const job = wantFood
-      ? this.findMeal(here, radius) || (oreFull ? null : this.findResource(here, ORE, radius))
+      ? this.findMeal(here, radius) ||
+        (hungry ? this.findMeal(here, Math.round(radius * 1.5)) : null) ||
+        (noOre ? null : this.findResource(here, ORE, radius))
       : this.findResource(here, ORE, radius) || this.findMeal(here, radius);
     if (job) {
       c.jobType = job.type;
@@ -1556,18 +1565,37 @@ export class Simulation {
     }
   }
 
-  toolSeed(x, y) {
+  // Why settlers can't land here, or null if they can.
+  seedProblem(x, y) {
     const i = y * this.world.W + x;
     if (!this.walkable(i)) return 'Settlers need dry land.';
     if (this.nearestCluster(x, y, 3)) return 'Too close to another settlement.';
-    const cl = this.foundTribe(x, y, 6, 30, true);
+    return null;
+  }
+
+  // A fresh unused name to offer the player (doesn't touch the game's dice).
+  suggestName() {
+    for (let tries = 0; tries < 50; tries++) {
+      const n = 2 + (Math.random() < 0.3 ? 1 : 0);
+      let s = '';
+      for (let k = 0; k < n; k++) s += SYL[Math.floor(Math.random() * SYL.length)];
+      s = s[0].toUpperCase() + s.slice(1);
+      if (!this.usedNames.has(s)) return s;
+    }
+    return 'Newhold';
+  }
+
+  toolSeed(x, y, name = null) {
+    const err = this.seedProblem(x, y);
+    if (err) return err;
+    const cl = this.foundTribe(x, y, 6, 30, true, name);
     this.log(`A new tribe arrives from the sky at ${cl.name}.`, 'found');
     return null;
   }
 
   toolBloom(x, y) {
     const w = this.world;
-    this.tilesInRadius(x, y, 5, (i, t) => {
+    this.tilesInRadius(x, y, BLOOM_R, (i, t) => {
       if (!isWalkable(w.terrain[i])) return;
       w.foodCap[i] = Math.min(FOOD_MAX * 1.5, w.foodCap[i] + FOOD_MAX * 0.8 * (1 - t * 0.6));
       w.food[i] = w.foodCap[i];
@@ -1578,9 +1606,8 @@ export class Simulation {
   }
 
   // Carve a meteor crater into the terrain.
-  applyMeteorTerrain(x, y, recolor) {
+  applyMeteorTerrain(x, y, recolor, R = METEOR_R) {
     const w = this.world;
-    const R = 4;
     const lat = Math.PI / 2 - ((y + 0.5) / w.H) * Math.PI;
     const lon = ((x + 0.5) / w.W) * Math.PI * 2 - Math.PI;
     const rad = ((R + 0.5) / w.H) * Math.PI;
@@ -1594,7 +1621,7 @@ export class Simulation {
 
   toolMeteor(x, y) {
     const w = this.world;
-    const R = 4;
+    const R = METEOR_R;
     let victims = 0;
     for (const c of this.creatures) {
       if (!c.alive) continue;
@@ -1618,8 +1645,8 @@ export class Simulation {
       w.oreCap[i] = Math.min(ORE_MAX * 1.5, w.oreCap[i] + ORE_MAX * (1 - t));
       w.ore[i] = w.oreCap[i];
     });
-    this.meteors.push({ x, y });
-    this.applyMeteorTerrain(x, y, true);
+    this.meteors.push({ x, y, r: R });
+    this.applyMeteorTerrain(x, y, true, R);
     computeFishCaps(w);
     for (let i = 0; i < w.fish.length; i++) w.fish[i] = Math.min(w.fish[i], w.fishCap[i]);
     this.log(`Meteor strike! ${victims} creature${victims === 1 ? '' : 's'} lost.`, 'death');
@@ -1709,7 +1736,7 @@ export class Simulation {
     const wd = data.world;
     const world = generate(wd.seed, { seaLevel: wd.sea, abundance: wd.abundance });
     const sim = new Simulation(world, params, wd.seed);
-    for (const m of data.meteors || []) sim.applyMeteorTerrain(m.x, m.y, false);
+    for (const m of data.meteors || []) sim.applyMeteorTerrain(m.x, m.y, false, m.r || 4); // older saves: radius 4
     classifyTiles(world, wd.sea);
     world.abundance = wd.abundance;
     colorize(world);
