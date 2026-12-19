@@ -24,7 +24,8 @@ folder in the repo settings.
 ## Playing
 
 - **Drag** to roll the planet in any direction, straight over the poles too;
-  **scroll / pinch** to zoom. Auto-rotate spins it. **Reset view** sets north back up.
+  **scroll / pinch** to zoom. Auto-rotate spins it, and the slider beside it sets
+  how fast. **Reset view** sets north back up.
 - **Tools** (keys 1–4):
   - 🔍 **Inspect**: click a settlement, a creature, or a patch of land to see what's there.
   - 👣 **Tribe**: drop a new tribe of six onto dry land.
@@ -51,8 +52,8 @@ folder in the repo settings.
 forage range, wanderlust (how readily they migrate), and road building.
 
 **Planet**: resource regrowth, season strength, climate harshness, sea level (raising it floods
-coastal settlements), resource abundance (applies to the next new planet), wilds
-danger (the daily risk away from roads), and spin speed.
+coastal settlements), resource abundance (applies to the next new planet), and wilds
+danger (the daily risk away from roads).
 
 ## How the simulation works
 
@@ -74,6 +75,8 @@ danger (the daily risk away from roads), and spin speed.
   (120 days to a year), lifetime counts of food, fish and ore gathered, loads hauled
   and distance walked, and a short life story (born, migrated, founded a settlement,
   lost a home, died). Click one to inspect it, or follow it around the globe.
+  Turning 10 (rare unless Lifespan is raised) gets a party: fireworks over the
+  settlement, and everyone in town or close by stops to play.
 - **Morale** (0–100) rises when a creature is well fed and while it plays, and wears
   down with work and hunger. Creatures resting at home choose between play and work,
   and the lower their morale, the likelier they play. Playing shows as a little spark

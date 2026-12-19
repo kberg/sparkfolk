@@ -1,7 +1,7 @@
 // Wires the simulation, the globe and the side panel together.
 
 import { generateWorld, TERRAIN_NAMES, FOOD_MAX, ORE_MAX, FISH_MAX, T } from './world.js';
-import { Simulation, DEFAULT_PARAMS, STATE_NAMES, STATE, FOOD, FISH, ORE, ROAD, ROAD_TO, YEAR, SEASONS, yearLabel, dayOfYear } from './sim.js';
+import { Simulation, DEFAULT_PARAMS, STATE_NAMES, STATE, FOOD, FISH, ORE, ROAD, ROAD_TO, YEAR, AGE_BANDS, SEASONS, yearLabel, dayOfYear } from './sim.js';
 import { Globe } from './globe.js';
 import { hashSeed } from './rng.js';
 import { LEVEL_NAMES, levelName, levelOf, shapeSvg } from './shapes.js';
@@ -25,7 +25,6 @@ const SLIDERS = [
   { group: 'planet', key: 'seaLevel', label: 'Sea level', min: 0.05, max: 0.65, step: 0.01, fmt: (v) => Math.round(v * 100) + '% water', help: 'Rising seas flood coastal settlements.' },
   { group: 'planet', key: 'abundance', label: 'Resource abundance', min: 0.3, max: 2, step: 0.05, fmt: (v) => v.toFixed(2) + '×', help: 'Takes effect on the next New planet.' },
   { group: 'planet', key: 'wilds', label: 'Wilds danger', min: 0, max: 3, step: 0.1, fmt: (v) => (v === 0 ? 'safe' : (v * 0.05).toFixed(2) + '%/day'), help: 'Daily chance of being lost when away from roads and home.' },
-  { group: 'planet', key: 'spin', label: 'Spin speed', min: 0, max: 3, step: 0.1, fmt: (v) => v.toFixed(1) + '×', help: 'How fast the globe auto-rotates.' },
 ];
 
 const TOOLS = {
@@ -79,6 +78,20 @@ function newPlanet(seedText) {
 }
 
 // ---------- sliders ----------
+
+// Spin speed lives with Auto-rotate in the globe's view bar.
+function showSpin() {
+  $('spinSpeed').value = state.params.spin;
+  $('spinVal').textContent = state.params.spin.toFixed(1) + '×';
+}
+
+function wireSpin() {
+  $('spinSpeed').addEventListener('input', (e) => {
+    state.params.spin = Number(e.target.value);
+    showSpin();
+  });
+  showSpin();
+}
 
 function buildSliders() {
   for (const s of SLIDERS) {
@@ -454,6 +467,7 @@ function loadGame(snap) {
         // Keep defaults for any slider added since the game was saved.
         Object.assign(state.params, DEFAULT_PARAMS, snap.params);
         for (const sl of SLIDERS) sl.show();
+        showSpin();
         state.sim = Simulation.restore(snap.sim, state.params, generateWorld);
         state.world = state.sim.world;
         state.seed = state.world.seed;
@@ -557,8 +571,14 @@ function frame(now) {
       state.lastOverlayTime = now;
     }
 
-    for (const fx of state.effects) fx.t += dt;
-    state.effects = state.effects.filter((fx) => fx.t < 1.2);
+    // Parties in the sim become fireworks on screen.
+    for (const pt of sim.parties.splice(0)) {
+      state.effects.push({ x: pt.x, y: pt.y, t: 0, kind: 'party', life: 2.6, seed: pt.seed });
+    }
+    // Fireworks keep pace with the game: 2.6 s at 1x, quicker when sped up
+    // (never shorter than about half a second, so they still show).
+    for (const fx of state.effects) fx.t += fx.kind === 'party' ? dt * Math.min(state.speed, 5) : dt;
+    state.effects = state.effects.filter((fx) => fx.t < (fx.life || 1.2));
 
     updateHoverCursor();
     const tool = TOOLS[state.tool];
@@ -589,6 +609,10 @@ function drawEffects() {
   for (const fx of state.effects) {
     globe.project(fx.x, fx.y, p);
     if (p.w < 0.05) continue;
+    if (fx.kind === 'party') {
+      drawFireworks(ctx, p.x, p.y, fx.t, fx.seed, Math.max(1, Math.min(1.8, Math.sqrt(globe.zoom))));
+      continue;
+    }
     const k = fx.t / 1.2;
     const color = fx.kind === 'meteor' ? '255,150,80' : fx.kind === 'bloom' ? '140,255,120' : '255,255,255';
     if (fx.kind === 'meteor' && k < 0.25) {
@@ -603,6 +627,58 @@ function drawEffects() {
     ctx.arc(p.x, p.y, pxPerTile * (1 + k * 7), 0, Math.PI * 2);
     ctx.stroke();
   }
+}
+
+// A little fireworks show over a settlement: a few rockets rise, burst into
+// coloured sparks that fall and fade. t is seconds since it started.
+function drawFireworks(ctx, x, y, t, seed, scale) {
+  let r = (seed * 2654435761) >>> 0;
+  const rnd = () => ((r = (r * 1664525 + 1013904223) >>> 0) / 4294967296);
+  const rockets = 3 + Math.floor(rnd() * 2);
+  ctx.save();
+  for (let k = 0; k < rockets; k++) {
+    const start = k * 0.45 + rnd() * 0.2;
+    const hue = Math.floor(rnd() * 360);
+    const bx = x + (rnd() - 0.5) * 40 * scale;
+    const by = y - (34 + rnd() * 22) * scale;
+    const sparks = 12 + Math.floor(rnd() * 6);
+    const lt = t - start;
+    if (lt < 0) continue;
+    if (lt < 0.35) {
+      // rising trail
+      const f = lt / 0.35;
+      const rx = x + (bx - x) * f;
+      const ry = y + (by - y) * f;
+      ctx.fillStyle = 'rgba(255,240,200,0.9)';
+      ctx.beginPath();
+      ctx.arc(rx, ry, 1.8 * scale, 0, Math.PI * 2);
+      ctx.fill();
+      continue;
+    }
+    const bt = lt - 0.35; // seconds since the burst
+    if (bt > 1.3) continue;
+    const fade = 1 - bt / 1.3;
+    if (bt < 0.12) {
+      ctx.globalCompositeOperation = 'lighter'; // a bright flash as it bursts
+      ctx.fillStyle = `hsla(${hue},100%,70%,${0.8 * (1 - bt / 0.12)})`;
+      ctx.beginPath();
+      ctx.arc(bx, by, 10 * scale, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalCompositeOperation = 'source-over';
+    }
+    for (let s = 0; s < sparks; s++) {
+      const a = (s / sparks) * Math.PI * 2 + k;
+      const speed = (28 + (s % 3) * 6) * scale;
+      const d = speed * (1 - Math.exp(-bt * 3));
+      const sx = bx + Math.cos(a) * d;
+      const sy = by + Math.sin(a) * d + 14 * scale * bt * bt; // a little gravity
+      ctx.fillStyle = `hsla(${(hue + s * 9) % 360},100%,${55 + 12 * fade}%,${Math.min(1, fade * 1.4)})`;
+      ctx.beginPath();
+      ctx.arc(sx, sy, (1.4 + 1.4 * fade) * scale, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
 }
 
 // ---------- side panel ----------
@@ -1077,8 +1153,7 @@ const CHARTS = {
   stores: [
     { key: 'food', label: 'Food', color: '#60c846' },
     { key: 'fish', label: 'Fish', color: '#78e1ff' },
-    { key: 'ore', label: 'Ore', color: '#fad246' },
-    { key: 'roads', label: 'Road tiles', color: '#e6c89a', right: true },
+    { key: 'ore', label: 'Ore', color: '#fad246', right: true },
   ],
   life: [
     { key: 'births', label: 'Births/yr', color: '#7fd36b', rate: true },
@@ -1097,6 +1172,10 @@ const CHARTS = {
   morale: [
     { key: 'morale', label: 'Avg morale', color: '#ffb27d', fill: true, fixedMax: 100 },
     { key: 'sulking', label: 'Sulking', color: '#c9b8ff', right: true },
+  ],
+  roads: [
+    { key: 'roads', label: 'Road tiles', color: '#e6c89a', fill: true },
+    { key: 'building', label: 'Building now', color: '#ffb27d', right: true },
   ],
 };
 let chartTab = 'pop';
@@ -1211,6 +1290,15 @@ function drawChart(sim) {
     }),
   );
 
+  if (chartTab === 'pop') {
+    const span = el('span');
+    const sw = el('i');
+    sw.style.background = `linear-gradient(90deg, ${heatColor(0)}, ${heatColor(0.5)}, ${heatColor(1)})`;
+    sw.style.width = '22px';
+    span.append(sw, 'Share of people by age (0 at bottom → 9+ at top)');
+    $('chartKey').append(span);
+  }
+
   if (hist.length < 2) {
     chartView = null;
     $('chartTip').hidden = true;
@@ -1223,6 +1311,8 @@ function drawChart(sim) {
   const t1 = hist[hist.length - 1].t;
   const span = Math.max(1, t1 - t0);
   const X = (t) => ((t - t0) / span) * (w - 2) + 1;
+  const heat = chartTab === 'pop';
+  if (heat) drawAgeHeatmap(ctx, hist, X, top, bottom);
   for (const s of series) {
     const max = s.right ? maxR : maxL;
     const Y = (v) => bottom - (v / max) * (bottom - top);
@@ -1232,10 +1322,19 @@ function drawChart(sim) {
       if (i === 0) ctx.moveTo(x, Y(v));
       else ctx.lineTo(x, Y(v));
     });
-    ctx.strokeStyle = s.color;
-    ctx.lineWidth = 1.75;
+    if (heat) {
+      // a dark outline keeps the line readable over the heatmap
+      ctx.strokeStyle = 'rgba(15, 6, 8, 0.85)';
+      ctx.lineWidth = 4;
+      ctx.stroke();
+      ctx.strokeStyle = s.color;
+      ctx.lineWidth = 2;
+    } else {
+      ctx.strokeStyle = s.color;
+      ctx.lineWidth = 1.75;
+    }
     ctx.stroke();
-    if (s.fill) {
+    if (s.fill && !heat) {
       ctx.lineTo(X(t1), bottom);
       ctx.lineTo(X(t0), bottom);
       ctx.closePath();
@@ -1263,6 +1362,43 @@ function drawChart(sim) {
   ctx.textAlign = 'right';
   ctx.fillText(yearLabel(Math.floor(t1 / YEAR) + 1), w - 3, h - 2);
   ctx.textAlign = 'left';
+}
+
+// Behind the population line: who's alive and how old, over time. Columns are
+// moments, rows are ages (0 at the bottom, 9+ at the top). Colour shows each
+// age's share of everyone alive at that moment: dark = few, yellow = many.
+const HEAT = [[24, 10, 40], [90, 20, 90], [170, 40, 80], [230, 90, 50], [250, 170, 50], [255, 235, 140]];
+function heatColor(f) {
+  const x = Math.max(0, Math.min(1, f)) * (HEAT.length - 1);
+  const k = Math.min(HEAT.length - 2, Math.floor(x));
+  const u = x - k;
+  const c = HEAT[k].map((v, n) => Math.round(v + (HEAT[k + 1][n] - v) * u));
+  return `rgb(${c[0]},${c[1]},${c[2]})`;
+}
+
+function drawAgeHeatmap(ctx, hist, X, top, bottom) {
+  // The largest share any age ever had, so the brightest cell is yellow.
+  let maxShare = 0.05;
+  for (const p of hist) {
+    if (!p.ages || !p.pop) continue;
+    for (const n of p.ages) maxShare = Math.max(maxShare, n / p.pop);
+  }
+  const rowH = (bottom - top) / AGE_BANDS;
+  for (let i = 0; i < hist.length; i++) {
+    const p = hist[i];
+    if (!p.ages || !p.pop) continue;
+    const x0 = i === 0 ? X(p.t) : (X(hist[i - 1].t) + X(p.t)) / 2;
+    const x1 = i === hist.length - 1 ? X(p.t) + 1 : (X(p.t) + X(hist[i + 1].t)) / 2;
+    for (let b = 0; b < AGE_BANDS; b++) {
+      ctx.fillStyle = heatColor(Math.sqrt(p.ages[b] / p.pop / maxShare));
+      ctx.fillRect(Math.floor(x0), bottom - (b + 1) * rowH, Math.ceil(x1 - x0) + 1, rowH + 0.5);
+    }
+  }
+  ctx.fillStyle = 'rgba(255, 245, 235, 0.8)';
+  ctx.font = '9px system-ui, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText('age 0', 3, bottom - 3);
+  ctx.fillText('age 9+', 3, top + rowH - 2);
 }
 
 // ---------- graph hover ----------
@@ -1326,7 +1462,15 @@ function drawChartHover(ctx) {
   const sw = el('i');
   sw.style.background = p.s.color;
   line.append(sw, `${p.s.label} `, el('b', '', value));
-  tip.append(line, el('div', 'when', when));
+  tip.append(line);
+  const pt = v.hist[p.i];
+  if (chartTab === 'pop' && pt && pt.ages) {
+    const b = Math.max(0, Math.min(AGE_BANDS - 1, Math.floor(((v.bottom - chartHover.y) / (v.bottom - v.top)) * AGE_BANDS)));
+    const n = pt.ages[b];
+    const ageText = b === AGE_BANDS - 1 ? `Aged ${b}+` : `Aged ${b}`;
+    tip.append(el('div', 'when', `${ageText}: ${n} ${n === 1 ? 'person' : 'people'}`));
+  }
+  tip.append(el('div', 'when', when));
   tip.hidden = false;
   // Beside the pointer, kept inside the graph.
   const tw = tip.offsetWidth;
@@ -1355,6 +1499,7 @@ function wireChartHover() {
 // ---------- start ----------
 
 buildSliders();
+wireSpin();
 $('shapeLegend').innerHTML = LEVEL_NAMES.map((n, i) => `<span>${shapeSvg(i, '#d9c8bd', 11)}${n}</span>`).join('');
 wireControls();
 wireChartTabs();

@@ -527,7 +527,7 @@ export class Globe {
       this.spinVel *= decay;
       this.tiltVel *= decay;
     } else if (autoSpin) {
-      this.rot += spinSpeed * 0.15 * dt;
+      this.rot += spinSpeed * 0.05 * dt;
     }
   }
 

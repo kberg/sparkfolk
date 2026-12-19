@@ -307,6 +307,34 @@ function buildLut(stops) {
 }
 
 // Colors texture rows [y0, y1) for texture columns [x0, x1) (x may wrap).
+// The coastline is drawn 4x finer than the tiles people walk on, so a land
+// tile can be partly sea in the picture. Its middle, and the way to each
+// walkable neighbour, are always drawn as land so no one seems to walk on water.
+export function mustShowLand(world, x, y) {
+  const { W, H, terrain } = world;
+  if (!terrain) return false;
+  const S = TEX_SCALE;
+  const tx = Math.floor(x / S);
+  const ty = Math.floor(y / S);
+  if (!isWalkable(terrain[ty * W + tx])) return false;
+  const sx = x - tx * S;
+  const sy = y - ty * S;
+  const lo = S / 2 - 1;
+  const hi = S / 2;
+  const midX = sx >= lo && sx <= hi;
+  const midY = sy >= lo && sy <= hi;
+  if (midX && midY) return true;
+  const walk = (dx, dy) => {
+    const ny = ty + dy;
+    return ny >= 0 && ny < H && isWalkable(terrain[ny * W + ((tx + dx + W) % W)]);
+  };
+  const dx = sx < lo ? -1 : sx > hi ? 1 : 0;
+  const dy = sy < lo ? -1 : sy > hi ? 1 : 0;
+  if (midY) return walk(dx, 0);
+  if (midX) return walk(0, dy);
+  return walk(dx, 0) && walk(0, dy) && walk(dx, dy); // a corner, crossed diagonally
+}
+
 export function colorize(world, x0 = 0, y0 = 0, x1 = world.TW, y1 = world.TH) {
   const { TW, TH, texElev, texTone, texIce, colorTex, sea } = world;
   for (let y = Math.max(0, y0); y < Math.min(TH, y1); y++) {
@@ -316,7 +344,8 @@ export function colorize(world, x0 = 0, y0 = 0, x1 = world.TW, y1 = world.TH) {
     for (let xr = x0; xr < x1; xr++) {
       const x = ((xr % TW) + TW) % TW;
       const i = row + x;
-      const e = texElev[i];
+      let e = texElev[i];
+      if (e < sea && mustShowLand(world, x, y)) e = sea; // shown as low shore
       const tone = texTone[i];
       let r, g, b;
       if (e < sea) {

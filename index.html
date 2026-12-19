@@ -102,6 +102,7 @@
           <li>Settlements store the food and ore that creatures bring home. Stored food slowly spoils.</li>
           <li><b>Ore builds housing.</b> Housing limits how many can live there.</li>
           <li>Well-fed settlements with free housing have young.</li>
+          <li>When someone turns 10, their settlement throws a little party, with <b>fireworks</b>. (Most live 5–9 years, so raise <b>Lifespan</b> to see more parties.)</li>
           <li>They grow from <i>Camp</i> (a tent, under 10 people) to <i>Village</i> (a house, 10+), <i>Town</i> (a hexagon, 30+) and <i>City</i> (a castle, 70+). The shape on the globe shows which.</li>
         </ul>
       </section>
@@ -173,7 +174,11 @@
       </div>
 
       <div class="viewbar">
-        <label><input type="checkbox" id="autoSpin" checked> Auto-rotate</label>
+        <span class="spin-ctl">
+          <label><input type="checkbox" id="autoSpin" checked> Auto-rotate</label>
+          <input type="range" id="spinSpeed" min="0" max="3" step="0.1" title="How fast the globe auto-rotates" aria-label="Spin speed">
+          <span id="spinVal" class="spin-val"></span>
+        </span>
         <label><input type="checkbox" id="showNames" checked> Names</label>
         <label>Overlay
           <select id="overlaySel">
@@ -221,6 +226,7 @@
             <button role="tab" data-chart="life" title="Births and deaths per year">Life</button>
             <button role="tab" data-chart="jobs" title="What everyone is doing">Jobs</button>
             <button role="tab" data-chart="morale" title="Average morale and sulking">Morale</button>
+            <button role="tab" data-chart="roads" title="Road tiles on the planet, and people building">Roads</button>
           </div>
           <div class="chart-wrap">
             <canvas id="chart"></canvas>

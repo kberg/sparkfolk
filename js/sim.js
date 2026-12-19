@@ -71,6 +71,8 @@ const FISH_HUNGER = 14; // fish are less filling
 const FISH_VALUE = FISH_HUNGER / FOOD_HUNGER; // one fish counts as this much food
 const HARVEST_TIME = [0, 6, 6, 3, 60]; // by job type; fishing is quick, clearing a road takes ~15 days
 const MAX_CREATURES = 5000;
+export const AGE_BANDS = 10; // age heatmap rows: 0..8 years, then 9+
+const PARTY_AGE = 10 * YEAR; // a 10th birthday gets a party with fireworks
 
 export const DEFAULT_PARAMS = {
   // creatures
@@ -89,7 +91,7 @@ export const DEFAULT_PARAMS = {
   seaLevel: 0.3,
   abundance: 1,
   wilds: 1,
-  spin: 0.25,
+  spin: 1,
 };
 
 // Personal names: a start and an ending, e.g. "Vela", "Torin".
@@ -144,6 +146,7 @@ export class Simulation {
     if (!world.road) world.road = new Float32Array(N);
     if (!world.wear) world.wear = new Float32Array(N);
     this.roadVersion = 0; // bumps when roads appear or vanish
+    this.parties = []; // fireworks waiting to be shown (not saved)
     this.fieldCursor = 0;
   }
 
@@ -240,6 +243,7 @@ export class Simulation {
           const n = ny * W + ((x + DX[k] + W) % W);
           const t = terrain[n];
           if (t === T.ICE || (t === T.WATER && !allowWater)) continue;
+          if (k >= 4 && !this.diagonalOk(x, y, k, allowWater)) continue;
           const nd = d + (road[n] > 0 ? ROAD_COST : STEP_COST);
           if (nd > maxCost || (mark[n] === s && dist[n] <= nd)) continue;
           mark[n] = s;
@@ -465,6 +469,7 @@ export class Simulation {
           if (ny < 0 || ny >= H) continue;
           const n = ny * W + ((x + DX[k] + W) % W);
           if (!isWalkable(terrain[n])) continue;
+          if (k >= 4 && !this.diagonalOk(x, y, k, false)) continue;
           const nd = d + (road[n] > 0 ? ROAD_COST : STEP_COST);
           if (f[n] <= nd || nd >= FAR) continue;
           f[n] = nd;
@@ -535,6 +540,16 @@ export class Simulation {
     const { road, wear } = this.world;
     if (road[i] > 0) road[i] = 1;
     else wear[i] += 1;
+  }
+
+  // A diagonal step is only allowed if both tiles beside it can be crossed
+  // too, so no one cuts a corner across water. k indexes DX/DY (4+ = diagonal).
+  diagonalOk(x, y, k, allowWater) {
+    if (k < 4) return true;
+    const { W, H, terrain } = this.world;
+    const ny = y + DY[k];
+    const ok = (t) => t !== T.ICE && (t !== T.WATER || allowWater);
+    return ny >= 0 && ny < H && ok(terrain[y * W + ((x + DX[k] + W) % W)]) && ok(terrain[ny * W + x]);
   }
 
   isRoad(i) {
@@ -713,8 +728,10 @@ export class Simulation {
     const jobs = { farming: 0, fishing: 0, mining: 0, building: 0, migrating: 0, playing: 0, other: 0 };
     let moraleSum = 0;
     let sulking = 0;
+    const ages = new Array(AGE_BANDS).fill(0); // people aged 0, 1, ... 9+ years
     for (const c of this.creatures) {
       if (!c.alive) continue;
+      ages[Math.min(AGE_BANDS - 1, Math.floor(c.age / YEAR))]++;
       moraleSum += c.morale;
       if (c.sulk > 0) sulking++;
       if (c.state === S_MIGRATE) jobs.migrating++;
@@ -741,6 +758,7 @@ export class Simulation {
       roads: this.roadCount(),
       morale: this.creatures.length ? moraleSum / this.creatures.length : 0,
       sulking,
+      ages,
       ...jobs,
     });
     if (this.history.length > 1500) this.history.splice(0, this.history.length - 1500);
@@ -887,7 +905,8 @@ export class Simulation {
   updateCreature(c) {
     const p = this.params;
     c.age++;
-    c.hunger += 0.13 * p.metabolism * this.climate().hunger[this.rowOf(c)];
+    if (c.age === PARTY_AGE) this.party(c);
+    c.hunger += 0.16 * p.metabolism * this.climate().hunger[this.rowOf(c)];
     this.updateMorale(c);
     if (c.hunger > (c.sulk > 0 ? 72 : 60) && !this.skipsMeal(c)) this.eatCarried(c);
     if (c.hunger >= 100) return this.kill(c, 'starved');
@@ -903,6 +922,23 @@ export class Simulation {
       case S_WANDER: return this.doWander(c);
       case S_PLAY: return this.doPlay(c);
       case S_BUILD: return this.doBuild(c);
+    }
+  }
+
+  // Someone turned 10: their settlement throws a little party.
+  party(c) {
+    const cl = c.cluster;
+    if (!cl || !cl.alive) return;
+    this.story(c, `Turned 10, and ${cl.name} threw a party`);
+    this.log(`${c.name} turns 10, and ${cl.name} throws a party! 🎆`, 'info');
+    if (this.parties.length < 20) this.parties.push({ x: cl.x + 0.5, y: cl.y + 0.5, seed: c.id });
+    // Everyone in town or close by joins the fun for a few days (and sparkles).
+    for (const o of this.creatures) {
+      if (!o.alive || o.state === S_MIGRATE) continue;
+      if (this.gridDist(Math.floor(o.x), Math.floor(o.y), cl.x, cl.y) > 3) continue;
+      this.startPlay(o);
+      o.timer += 6;
+      o.morale = Math.min(100, o.morale + 10);
     }
   }
 
@@ -944,14 +980,20 @@ export class Simulation {
       return;
     }
     if (c.next < 0) {
+      // Hop to a neighbouring tile that stays within 2 of home.
       const { W, H } = this.world;
+      const here = this.tileOf(c);
+      const x = here % W;
+      const y = (here / W) | 0;
       for (let tries = 0; tries < 4 && c.next < 0; tries++) {
-        const nx = (cl.x + Math.floor(this.rand() * 5) - 2 + W) % W;
-        const ny = Math.min(H - 1, Math.max(0, cl.y + Math.floor(this.rand() * 5) - 2));
+        const k = Math.floor(this.rand() * 8);
+        const ny = y + DY[k];
+        if (ny < 0 || ny >= H) continue;
+        const nx = (x + DX[k] + W) % W;
         const n = ny * W + nx;
-        if (this.walkable(n)) c.next = n;
+        if (this.walkable(n) && this.diagonalOk(x, y, k, false) && this.gridDist(nx, ny, cl.x, cl.y) <= 2) c.next = n;
       }
-      if (c.next < 0) c.next = cl.idx;
+      if (c.next < 0) c.next = here;
     }
     if (this.moveTo(c, c.next)) c.next = -1;
   }
@@ -1049,12 +1091,14 @@ export class Simulation {
     const cl = c.cluster;
     const ratio = this.edible(cl) / Math.max(1, cl.pop);
     let pFood = ratio < 3 ? 0.9 : ratio > 12 ? 0.3 : 0.65;
-    if (cl.ore > 30 + cl.pop) pFood = Math.max(pFood, 0.9);
+    // With plenty of ore in store, nobody mines - not even for lack of food.
+    const oreFull = cl.ore > 10 + cl.pop * 0.5;
+    if (oreFull) pFood = 1;
     const here = this.tileOf(c);
     const radius = Math.round(this.params.vision);
     const wantFood = this.rand() < pFood;
     const job = wantFood
-      ? this.findMeal(here, radius) || this.findResource(here, ORE, radius)
+      ? this.findMeal(here, radius) || (oreFull ? null : this.findResource(here, ORE, radius))
       : this.findResource(here, ORE, radius) || this.findMeal(here, radius);
     if (job) {
       c.jobType = job.type;
@@ -1168,7 +1212,7 @@ export class Simulation {
         const ny = y + DY[k];
         if (ny < 0 || ny >= H) continue;
         const n = ny * W + ((x + DX[k] + W) % W);
-        if (f[n] < bd) {
+        if (f[n] < bd && this.diagonalOk(x, y, k, false)) {
           bd = f[n];
           best = n;
         }
@@ -1206,7 +1250,7 @@ export class Simulation {
         const ny = y + DY[k];
         if (ny < 0 || ny >= H) continue;
         const n = ny * W + ((x + DX[k] + W) % W);
-        if (!this.walkable(n)) continue;
+        if (!this.walkable(n) || !this.diagonalOk(x, y, k, false)) continue;
         // Prefer heading away from home, with some randomness.
         const s = (f ? f[n] - f[here] : 0) + this.rand() * 1.5;
         if (s > bs) {
