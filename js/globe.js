@@ -367,13 +367,29 @@ export class Globe {
   // Roads as a list of segments joining the middles of neighbouring road
   // tiles (each pair once), drawn as smooth lines every frame.
   collectRoads(sim) {
-    const { road, W, H } = this.world;
+    const { road, roadId: rid, roadPrev, W, H } = this.world;
     const segs = [];
     if (road) {
-      // Roads start at a settlement: join each road tile next to a settlement's
-      // own tile to it, so the first stretch out of town is a track, not a dot.
-      const towns = new Map();
-      for (const cl of (sim && sim.clusters) || []) if (cl.alive) towns.set(cl.y * W + cl.x, cl);
+      const towns = new Set();
+      for (const cl of (sim && sim.clusters) || []) if (cl.alive) towns.add(cl.y * W + cl.x);
+      // Roads built along a plan know the tile before them on their route:
+      // draw that link, so each road is the line it was planned as, and a new
+      // road branching off an old one joins it where it starts.
+      const known = (i) => roadPrev && roadPrev[i] > 0;
+      for (let i = 0; i < road.length; i++) {
+        if (road[i] <= 0 || !known(i)) continue;
+        const pi = roadPrev[i] - 1;
+        const x = i % W;
+        const y = (i / W) | 0;
+        if (road[pi] > 0 || towns.has(pi)) {
+          let px = pi % W;
+          if (px - x > 1) px -= W; // across the date line
+          else if (x - px > 1) px += W;
+          segs.push(x + 0.5, y + 0.5, px + 0.5, ((pi / W) | 0) + 0.5, road[i]);
+        } else segs.push(x + 0.5, y + 0.5, x + 0.5, y + 0.5, road[i]);
+      }
+      // Older roads (from before routes were remembered): join neighbouring
+      // tiles, skipping diagonals that would make little triangles.
       const touchesTown = (x, y) => {
         let hit = false;
         for (let dy = -1; dy <= 1; dy++) {
@@ -395,17 +411,24 @@ export class Globe {
       for (let y = 0; y < H; y++) {
         for (let x = 0; x < W; x++) {
           const v = road[y * W + x];
-          if (v <= 0) continue;
+          if (v <= 0 || known(y * W + x)) continue;
           let joined = touchesTown(x, y);
           for (let k = 0; k < 4; k++) {
             const ny = y + DYS[k];
             if (ny >= H) continue;
             const nx = (x + DXS[k] + W) % W;
             const nv = road[ny * W + nx];
-            if (nv <= 0) continue;
-            // Skip a diagonal when the two straight steps around it are both road.
-            if (k === 1 && road[y * W + nx] > 0 && road[ny * W + x] > 0) continue;
-            if (k === 3 && road[y * W + nx] > 0 && road[ny * W + x] > 0) continue;
+            if (nv <= 0 || known(ny * W + nx)) continue;
+            if (k === 1 || k === 3) {
+              const a = y * W + x;
+              const b = ny * W + nx;
+              const c1 = y * W + nx;
+              const c2 = ny * W + x;
+              const same = (i, j) => !rid || rid[i] === rid[j];
+              if (same(a, b)) {
+                if ((road[c1] > 0 && same(a, c1)) || (road[c2] > 0 && same(a, c2))) continue;
+              } else if (road[c1] > 0 && road[c2] > 0) continue;
+            }
             segs.push(x + 0.5, y + 0.5, x + DXS[k] + 0.5, ny + 0.5, Math.min(v, nv));
             joined = true;
           }

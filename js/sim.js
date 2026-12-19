@@ -180,6 +180,13 @@ export class Simulation {
     // Roads (0 = none, up to 1 = in fresh use) and footstep wear, per tile.
     if (!world.road) world.road = new Float32Array(N);
     if (!world.wear) world.wear = new Float32Array(N);
+    // Which planned road each road tile was cleared for (0 = unknown), so the
+    // drawing can tell one road from another where they meet.
+    if (!world.roadId) world.roadId = new Float32Array(N);
+    // The tile before each road tile on the route it was built along (+1; 0 =
+    // unknown), so a road is drawn as the line it was planned as.
+    if (!world.roadPrev) world.roadPrev = new Float32Array(N);
+    this.nextRoadId = 1;
     this.roadVersion = 0; // bumps when roads appear or vanish
     this.parties = []; // fireworks waiting to be shown (not saved)
     this.fieldCursor = 0;
@@ -363,7 +370,7 @@ export class Simulation {
       cl.spots[t.target].n = 0; // unreachable, or already connected
       return null;
     }
-    const plan = { target: t.target, type: t.type, route: path, claims: {}, made: this.tick };
+    const plan = { id: this.nextRoadId++, from: cl.idx, target: t.target, type: t.type, route: path, claims: {}, made: this.tick };
     cl.roadPlans.push(plan);
     return plan;
   }
@@ -558,6 +565,8 @@ export class Simulation {
   clearRoads() {
     this.world.road.fill(0);
     this.world.wear.fill(0);
+    this.world.roadId.fill(0);
+    this.world.roadPrev.fill(0);
     for (const cl of this.clusters) cl.roadPlans = [];
     for (const c of this.creatures) {
       if (c.alive && (c.state === S_BUILD || (c.state === S_GOTO && c.jobType === ROAD))) {
@@ -1114,6 +1123,9 @@ export class Simulation {
       return false;
     }
     plan.claims[plan.route[k]] = this.tick;
+    if (!plan.id) plan.id = this.nextRoadId++; // plans from older saves
+    c.roadId = plan.id;
+    c.roadPrev = k > 0 ? plan.route[k - 1] : plan.from ?? cl.idx;
     c.jobType = ROAD;
     c.roadTo = plan.type;
     c.path = plan.route.slice(0, k + 1);
@@ -1130,6 +1142,8 @@ export class Simulation {
     if (this.world.road[i] <= 0 && this.walkable(i)) {
       this.world.road[i] = 1;
       this.world.wear[i] = 0;
+      this.world.roadId[i] = c.roadId || 0;
+      this.world.roadPrev[i] = c.roadPrev >= 0 ? c.roadPrev + 1 : 0;
       this.roadVersion++;
       this.stats.roads++;
       if (c.cluster) c.cluster.roadsBuilt = (c.cluster.roadsBuilt || 0) + 1;
@@ -1991,6 +2005,7 @@ export class Simulation {
       rand: this.rand.getState(),
       nextCreatureId: this.nextCreatureId,
       nextClusterId: this.nextClusterId,
+      nextRoadId: this.nextRoadId,
       usedNames: [...this.usedNames],
       stats: this.stats,
       events: this.events,
@@ -2009,6 +2024,8 @@ export class Simulation {
         fishCap: packArray(w.fishCap),
         road: packArray(w.road),
         wear: packArray(w.wear),
+        roadId: packArray(w.roadId),
+        roadPrev: packArray(w.roadPrev),
       },
       clusters: this.clusters.map((cl) => {
         const { field, ...rest } = cl;
@@ -2042,11 +2059,14 @@ export class Simulation {
     for (const k of ['food', 'foodCap', 'ore', 'oreCap', 'fish', 'fishCap']) unpackArray(wd[k], world[k]);
     if (wd.road) unpackArray(wd.road, world.road); // saves from before roads have none
     if (wd.wear) unpackArray(wd.wear, world.wear);
+    if (wd.roadId) unpackArray(wd.roadId, world.roadId); // older saves: roads of unknown origin
+    if (wd.roadPrev) unpackArray(wd.roadPrev, world.roadPrev);
 
     sim.tick = data.tick;
     sim.rand.setState(data.rand);
     sim.nextCreatureId = data.nextCreatureId;
     sim.nextClusterId = data.nextClusterId;
+    sim.nextRoadId = data.nextRoadId || 1;
     sim.usedNames = new Set(data.usedNames);
     sim.stats = { lost: 0, roads: 0, ...data.stats };
     sim.events = data.events;
