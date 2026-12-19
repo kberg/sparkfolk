@@ -1,5 +1,6 @@
 // Wires the simulation, the globe and the side panel together.
 
+import { makeZip, readZip, isZip } from './zip.js';
 import { generateWorld, TERRAIN_NAMES, FOOD_MAX, ORE_MAX, FISH_MAX, T } from './world.js';
 import { Simulation, DEFAULT_PARAMS, STATE_NAMES, STATE, FOOD, FISH, ORE, ROAD, ROAD_TO, YEAR, AGE_BANDS, SEASONS, yearLabel, dayOfYear } from './sim.js';
 import { Globe } from './globe.js';
@@ -540,11 +541,13 @@ async function autosave() {
 
 async function saveToFile() {
   if (!state.sim) return;
-  const bytes = await gzip(JSON.stringify(gameSnapshot()));
+  // A .zip holding one .json file with the whole game.
   const year = Math.floor(state.sim.tick / YEAR) + 1;
+  const base = `sparkfolk-${(state.planetName || state.seedText || 'planet').replace(/[^\w-]+/g, '_')}-year${year}`;
+  const json = new TextEncoder().encode(JSON.stringify(gameSnapshot(), null, 2)); // readable: 2-space indents
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/gzip' }));
-  a.download = `sparkfolk-${(state.planetName || state.seedText || 'planet').replace(/[^\w-]+/g, '_')}-year${year}.sparkfolk`;
+  a.href = URL.createObjectURL(await makeZip(base + '.json', json));
+  a.download = base + '.zip';
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   toast('Game saved to a file.', true);
@@ -553,8 +556,13 @@ async function saveToFile() {
 async function loadFromFile(file) {
   try {
     const bytes = new Uint8Array(await file.arrayBuffer());
+    // A .zip (saves now), a gzipped .sparkfolk (older saves), or plain JSON.
     const isGzip = bytes[0] === 0x1f && bytes[1] === 0x8b;
-    const text = isGzip ? await gunzipToText(bytes) : new TextDecoder().decode(bytes);
+    const text = isZip(bytes)
+      ? new TextDecoder().decode(await readZip(bytes))
+      : isGzip
+        ? await gunzipToText(bytes)
+        : new TextDecoder().decode(bytes);
     await loadGame(JSON.parse(text));
     toast('Game loaded.', true);
   } catch (err) {

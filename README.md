@@ -37,7 +37,8 @@ folder in the repo settings.
 - The right panel keeps the stats and graphs in view: population, stores, births and
   deaths, jobs, and a log of events.
 - **Saving**: the game autosaves in the browser (localStorage) every 10 seconds and
-  resumes on reload. **💾 Save** downloads a `.sparkfolk` file, and **📂 Load** opens one.
+  resumes on reload. **💾 Save** downloads a `.zip` holding the game as one `.json` file, and **📂 Load**
+  opens one (older `.sparkfolk` saves still load).
   A save holds the seed plus everything that has changed since, so the planet is
   rebuilt from its seed and the game picks up exactly where it was: same people,
   stores and roads. (What happens next can differ a little from an unsaved run,
@@ -121,6 +122,7 @@ danger (the daily risk away from roads).
 | `js/sim.js` | The simulation (no DOM code; also runs under Node) |
 | `js/world.js` | Planet generation and surface coloring |
 | `js/noise.js`, `js/rng.js` | Seeded 3D value noise and random numbers |
+| `js/zip.js` | Writes and reads the `.zip` save files |
 
 You can run the simulation headless under Node:
 
