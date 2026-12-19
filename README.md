@@ -29,7 +29,8 @@ folder in the repo settings.
   - 🔍 **Inspect**: click a settlement, a creature, or a patch of land to see what's there.
   - 👣 **Tribe**: drop a new tribe of six onto dry land.
   - 🌱 **Bloom**: make an area fertile.
-  - ☄️ **Meteor**: wipes out what it hits, leaves a crater, and seeds the ground with ore.
+  - ☄️ **Meteor**: wipes out what it hits (roads too), leaves a crater, and seeds the ground
+    with ore. Settlements within 20 tiles are shaken: their people lose up to 40 morale.
 - **Space** pauses. Speeds run from 1× (a year takes about 4 minutes) to 100×
   (about 2½ seconds a year).
 - The right panel keeps the stats and graphs in view: population, stores, births and
@@ -37,7 +38,9 @@ folder in the repo settings.
 - **Saving**: the game autosaves in the browser (localStorage) every 10 seconds and
   resumes on reload. **💾 Save** downloads a `.sparkfolk` file, and **📂 Load** opens one.
   A save holds the seed plus everything that has changed since, so the planet is
-  rebuilt from its seed and the game continues exactly where it was.
+  rebuilt from its seed and the game picks up exactly where it was: same people,
+  stores and roads. (What happens next can differ a little from an unsaved run,
+  since routes home are recalculated fresh on load.)
 - The **Settlements** list shows every settlement, biggest first, under a count of
   cities, towns, villages and camps. Click one to fly to it.
 - The **seed** is in the URL (`#seed=42`), so a link reproduces the same planet.
@@ -45,11 +48,11 @@ folder in the repo settings.
 ### Sliders
 
 **Creatures**: birth rate, hunger, lifespan, walking speed, carry capacity,
-forage range, and wanderlust (how readily they migrate).
+forage range, wanderlust (how readily they migrate), and road building.
 
 **Planet**: resource regrowth, season strength, climate harshness, sea level (raising it floods
-coastal settlements), resource abundance (applies to the next new planet), and
-spin speed.
+coastal settlements), resource abundance (applies to the next new planet), wilds
+danger (the daily risk away from roads), and spin speed.
 
 ## How the simulation works
 
@@ -59,7 +62,7 @@ spin speed.
 - **Resources**: food grows in patches on fertile lowland and plains, best near water.
   Ore sits in highlands and mountains. Fish live in shallow coastal water: creatures
   catch them from the shore, quickly, and fish breed back about 4× faster than food
-  regrows. But a fish is worth only about half a unit of food and spoils faster, so
+  regrows. But a fish is worth only a little over half a unit of food and spoils faster, so
   fishing mostly helps settlements on the coast. Food and ore regrow over time, food
   faster, and food follows the seasons, which are opposite in the two hemispheres.
 - **Climate**: from 40° latitude toward the poles it gets cold, and within 22° of
@@ -74,11 +77,22 @@ spin speed.
 - **Morale** (0–100) rises when a creature is well fed and while it plays, and wears
   down with work and hunger. Creatures resting at home choose between play and work,
   and the lower their morale, the likelier they play. Playing shows as a little spark
-  on the globe. Below 25 a creature sulks for up to 10 days, skipping some meals (never
+  on the globe. Below 40 a creature sulks for up to 10 days, skipping some meals (never
   when it's really hungry), and can't sulk again until its morale is back above 45.
-- **Creatures** follow a small state machine: rest at home → search (breadth-first
+- **Creatures** follow a small state machine: rest at home → search (cheapest-first
   search within their forage range) → walk → harvest → haul home → deliver. They eat
-  from what they carry or from the settlement's store, and die of hunger or old age.
+  from what they carry or from the settlement's store, and die of hunger, old age,
+  or getting lost in the wilds.
+- **Roads** belong to nobody. Each settlement remembers where its loads come from, and
+  when it has food to spare it plans a road to a busy field, mine or fishing shore at
+  least 4 tiles out (farther and busier spots win). The route reuses roads already
+  there, and people clear it a tile at a time, about 15 days each, from home outward.
+  Camps and villages work on one road at a time, towns and cities two. Walking on a
+  road is 2.4× plains speed whatever the terrain (open ground is slow going), and
+  searches count a road step as half a step, so routes bend toward roads and roads
+  stretch how far people forage. Away from roads and home there's a 0.05% daily chance
+  of being lost in the wilds (the Wilds danger slider scales it). Unused roads fade over
+  about four years, meteors blast them away, and **🧹 Remove all roads** wipes them all.
 - **Settlement shapes** show their size: a tent for a camp (under 10), a house for a
   village (10+), a hexagon for a town (30+) and a castle for a city (70+).
 - **Settlements** store food (which slowly spoils) and ore. Ore builds housing, which
@@ -87,8 +101,9 @@ spin speed.
   A settlement then picks a promising site at least 10 tiles from any other and sends
   a group of settlers. A settlement with spare ore can build boats to reach other
   continents.
-- Each settlement keeps a distance map over the land it can reach, so walking home
-  is just "go downhill" on that map.
+- Each settlement keeps a distance map over the land it can reach (roads count as
+  shorter), so walking home is just "go downhill" on that map. The maps are refreshed
+  a few at a time as roads change.
 
 ## Files
 

@@ -1,7 +1,7 @@
 // Wires the simulation, the globe and the side panel together.
 
 import { generateWorld, TERRAIN_NAMES, FOOD_MAX, ORE_MAX, FISH_MAX, T } from './world.js';
-import { Simulation, DEFAULT_PARAMS, STATE_NAMES, STATE, FOOD, FISH, ORE, YEAR, SEASONS, yearLabel, dayOfYear } from './sim.js';
+import { Simulation, DEFAULT_PARAMS, STATE_NAMES, STATE, FOOD, FISH, ORE, ROAD, ROAD_TO, YEAR, SEASONS, yearLabel, dayOfYear } from './sim.js';
 import { Globe } from './globe.js';
 import { hashSeed } from './rng.js';
 import { LEVEL_NAMES, levelName, levelOf, shapeSvg } from './shapes.js';
@@ -18,11 +18,13 @@ const SLIDERS = [
   { group: 'creature', key: 'carry', label: 'Carry capacity', min: 1, max: 12, step: 1, fmt: (v) => v + ' units', help: 'How much one trip can bring home.' },
   { group: 'creature', key: 'vision', label: 'Forage range', min: 4, max: 30, step: 1, fmt: (v) => v + ' tiles', help: 'How far they will search for resources.' },
   { group: 'creature', key: 'migration', label: 'Wanderlust', min: 0, max: 3, step: 0.1, fmt: (v) => (v === 0 ? 'never leave' : v.toFixed(1) + '×'), help: 'Willingness to leave and found new settlements.' },
+  { group: 'creature', key: 'roads', label: 'Road building', min: 0, max: 2, step: 0.1, fmt: (v) => (v === 0 ? 'none' : v.toFixed(1) + '×'), help: 'How eagerly people with food to spare clear roads where many feet go.' },
   { group: 'planet', key: 'regrowth', label: 'Resource regrowth', min: 0, max: 4, step: 0.1, fmt: (v) => v.toFixed(1) + '×', help: 'How fast food and ore come back after harvest.' },
   { group: 'planet', key: 'seasons', label: 'Season strength', min: 0, max: 1, step: 0.05, fmt: (v) => Math.round(v * 100) + '%', help: 'Growth swings between summer and winter.' },
   { group: 'planet', key: 'climate', label: 'Climate harshness', min: 0, max: 2, step: 0.1, fmt: (v) => (v === 0 ? 'off' : v.toFixed(1) + '×'), help: 'Cold poles and a hot equator slow everyone down. Cold makes them hungrier; heat spoils food and dries the land.' },
   { group: 'planet', key: 'seaLevel', label: 'Sea level', min: 0.05, max: 0.65, step: 0.01, fmt: (v) => Math.round(v * 100) + '% water', help: 'Rising seas flood coastal settlements.' },
   { group: 'planet', key: 'abundance', label: 'Resource abundance', min: 0.3, max: 2, step: 0.05, fmt: (v) => v.toFixed(2) + '×', help: 'Takes effect on the next New planet.' },
+  { group: 'planet', key: 'wilds', label: 'Wilds danger', min: 0, max: 3, step: 0.1, fmt: (v) => (v === 0 ? 'safe' : (v * 0.05).toFixed(2) + '%/day'), help: 'Daily chance of being lost when away from roads and home.' },
   { group: 'planet', key: 'spin', label: 'Spin speed', min: 0, max: 3, step: 0.1, fmt: (v) => v.toFixed(1) + '×', help: 'How fast the globe auto-rotates.' },
 ];
 
@@ -162,6 +164,13 @@ function wireControls() {
   $('overlaySel').addEventListener('change', (e) => {
     state.overlay = e.target.value;
     state.lastOverlayTick = -1;
+  });
+  $('clearRoads').addEventListener('click', () => {
+    if (!state.sim) return;
+    state.sim.clearRoads();
+    state.lastOverlayTick = -1;
+    toast('All roads removed.', true);
+    refreshPanel(true);
   });
   $('resetView').addEventListener('click', () => {
     globe.anim = null;
@@ -631,7 +640,7 @@ function refreshPanel(force) {
     [fmt(sim.creatures.length), 'Population'],
     [fmt(alive.length), 'Settlements'],
     [fmt(sim.stats.births), 'Births'],
-    [fmt(sim.stats.deaths), `Deaths · ${fmt(sim.stats.starved)} starved`],
+    [fmt(sim.stats.deaths), `Deaths · ${fmt(sim.stats.starved)} starved · ${fmt(sim.stats.lost || 0)} lost`],
     [fmt(migrating), 'Migrating'],
     [fmt(stored), 'Food stored'],
   ];
@@ -819,6 +828,7 @@ function activity(c) {
     case STATE.IDLE:
       return c.order ? `Getting ready to leave ${home}` : `Resting at home in ${home}`;
     case STATE.GOTO:
+      if (c.jobType === ROAD) return `Heading out to clear the road to the ${ROAD_TO[c.roadTo] || 'fields'}`;
       return c.jobType === FISH ? 'Heading to the shore to fish' : `Heading out to gather ${res}`;
     case STATE.HARVEST:
       return c.jobType === FISH ? 'Fishing' : c.jobType === ORE ? 'Mining ore' : 'Gathering food';
@@ -830,6 +840,8 @@ function activity(c) {
       return 'Searching for food';
     case STATE.PLAY:
       return `Playing in ${home} ✨`;
+    case STATE.BUILD:
+      return `Clearing the road from ${home} to the ${ROAD_TO[c.roadTo] || 'fields'} ⛏`;
     default:
       return '';
   }
@@ -881,6 +893,7 @@ function renderCreature(sim, c, box) {
       ['Food gathered', fmt(d.food)],
       ['Fish caught', fmt(d.fish)],
       ['Ore mined', fmt(d.ore)],
+      ['Road tiles cleared', fmt(d.roads || 0)],
       ['Loads brought home', fmt(d.trips)],
       ['Distance walked', `${fmt(d.dist)} tiles`],
     ]),
@@ -991,6 +1004,13 @@ function renderInspector(sim) {
         ['Founded', sim.timeLabel(cl.founded) + (cl.parent ? ` by ${cl.parent}` : '')],
         ['Born here', String(cl.births)],
         ['Peak population', String(cl.peak)],
+        ['Road tiles cleared', String(cl.roadsBuilt || 0)],
+        ...((cl.roadPlans || []).length
+          ? cl.roadPlans.map((pl) => [
+              `Road to ${ROAD_TO[pl.type] || 'fields'}`,
+              `${sim.planCleared(pl)} of ${pl.route.length} tiles cleared`,
+            ])
+          : [['Road plans', 'None right now']]),
       ]),
       el('div', 'muted', 'Right now: ' + STATE_NAMES.map((n, i) => (counts[i] ? `${counts[i]} ${n.toLowerCase()}` : null)).filter(Boolean).join(', ')),
     ];
@@ -1006,7 +1026,7 @@ function renderInspector(sim) {
     let here = 0;
     for (const c of sim.creatures) if (c.alive && Math.floor(c.x) === sel.x && Math.floor(c.y) === sel.y) here++;
     let owner = null;
-    let od = 12;
+    let od = 12 * 2; // field distances count 2 a step (1 on a road)
     for (const cl of sim.clusters) {
       if (cl.alive && cl.field[i] < od) {
         od = cl.field[i];
@@ -1041,7 +1061,8 @@ function renderInspector(sim) {
       bar(w.oreCap[i] ? w.ore[i] / ORE_MAX : 0, '#fad246'),
       table([
         ['Creatures here', String(here)],
-        ['Nearest settlement', owner ? `${owner.name} (${od} tiles)` : '—'],
+        ['Road', w.road[i] > 0 ? (w.road[i] > 0.6 ? 'Yes, in use' : 'Yes, fading') : w.wear[i] >= 3 ? 'No, but well trodden' : 'No'],
+        ['Nearest settlement', owner ? `${owner.name} (${Math.round(od / 2)} steps)` : '—'],
       ]),
     );
   }
@@ -1057,16 +1078,19 @@ const CHARTS = {
     { key: 'food', label: 'Food', color: '#60c846' },
     { key: 'fish', label: 'Fish', color: '#78e1ff' },
     { key: 'ore', label: 'Ore', color: '#fad246' },
+    { key: 'roads', label: 'Road tiles', color: '#e6c89a', right: true },
   ],
   life: [
     { key: 'births', label: 'Births/yr', color: '#7fd36b', rate: true },
     { key: 'deaths', label: 'Deaths/yr', color: '#ff7a6b', rate: true },
     { key: 'starved', label: 'Starved/yr', color: '#ff5fb0', rate: true },
+    { key: 'lost', label: 'Lost/yr', color: '#d9a066', rate: true },
   ],
   jobs: [
     { key: 'farming', label: 'Farming', color: '#60c846' },
     { key: 'fishing', label: 'Fishing', color: '#78e1ff' },
     { key: 'mining', label: 'Mining', color: '#fad246' },
+    { key: 'building', label: 'Building', color: '#e6c89a' },
     { key: 'migrating', label: 'Migrating', color: '#ffffff' },
     { key: 'playing', label: 'Playing', color: '#ff8ad8' },
   ],
@@ -1128,7 +1152,7 @@ function seriesValues(hist, s) {
   return hist.map((p, i) => {
     const j = Math.max(0, i - k);
     const dt = p.t - hist[j].t;
-    return dt > 0 ? ((p[s.key] - hist[j][s.key]) * YEAR) / dt : 0;
+    return dt > 0 ? (((p[s.key] ?? 0) - (hist[j][s.key] ?? 0)) * YEAR) / dt : 0;
   });
 }
 
@@ -1188,6 +1212,8 @@ function drawChart(sim) {
   );
 
   if (hist.length < 2) {
+    chartView = null;
+    $('chartTip').hidden = true;
     ctx.fillStyle = '#a8948b';
     ctx.font = '11px system-ui, sans-serif';
     ctx.fillText('Collecting data…', 6, h / 2);
@@ -1220,6 +1246,9 @@ function drawChart(sim) {
     }
   }
 
+  chartView = { hist, series, maxL, maxR, X, top, bottom, t0, span, w, h };
+  drawChartHover(ctx);
+
   ctx.fillStyle = '#a8948b';
   ctx.font = '10px system-ui, sans-serif';
   ctx.textAlign = 'left';
@@ -1236,12 +1265,100 @@ function drawChart(sim) {
   ctx.textAlign = 'left';
 }
 
+// ---------- graph hover ----------
+// Pointing at a graph shows the nearest line's name and value at that moment.
+let chartView = null; // layout of the last drawn graph
+let chartHover = null; // pointer position over the graph, in CSS px
+
+function chartPick() {
+  const v = chartView;
+  if (!v || !chartHover) return null;
+  const { hist, series, X, top, bottom, t0, span, w } = v;
+  // The history point nearest the pointer's x.
+  const t = t0 + ((chartHover.x - 1) / (w - 2)) * span;
+  let lo = 0;
+  let hi = hist.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (hist[mid].t < t) lo = mid + 1;
+    else hi = mid;
+  }
+  const i = lo > 0 && Math.abs(hist[lo - 1].t - t) < Math.abs(hist[lo].t - t) ? lo - 1 : lo;
+  // The line closest to the pointer's y there.
+  let best = null;
+  for (const s of series) {
+    const val = s.vals[i];
+    if (val === undefined) continue;
+    const max = s.right ? v.maxR : v.maxL;
+    const y = bottom - (val / max) * (bottom - top);
+    const d = Math.abs(y - chartHover.y);
+    if (!best || d < best.d) best = { s, val, y, d };
+  }
+  return best && { ...best, i, x: X(hist[i].t), t: hist[i].t };
+}
+
+function drawChartHover(ctx) {
+  const tip = $('chartTip');
+  const p = chartPick();
+  if (!p) {
+    tip.hidden = true;
+    return;
+  }
+  const v = chartView;
+  ctx.strokeStyle = 'rgba(255,255,255,0.18)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(Math.round(p.x) + 0.5, v.top);
+  ctx.lineTo(Math.round(p.x) + 0.5, v.bottom);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(p.x, p.y, 3.5, 0, Math.PI * 2);
+  ctx.fillStyle = p.s.color;
+  ctx.fill();
+  ctx.strokeStyle = '#140c0c';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  const value = p.s.key === 'morale' ? p.val.toFixed(0) : fmt(Math.round(p.val));
+  const when = `${yearLabel(Math.floor(p.t / YEAR) + 1)} · Day ${dayOfYear(p.t)}`;
+  tip.innerHTML = '';
+  const line = el('div');
+  const sw = el('i');
+  sw.style.background = p.s.color;
+  line.append(sw, `${p.s.label} `, el('b', '', value));
+  tip.append(line, el('div', 'when', when));
+  tip.hidden = false;
+  // Beside the pointer, kept inside the graph.
+  const tw = tip.offsetWidth;
+  const th = tip.offsetHeight;
+  let left = p.x + 10;
+  if (left + tw > v.w) left = p.x - tw - 10;
+  const topPx = Math.max(0, Math.min(v.h - th, p.y - th - 6));
+  tip.style.left = `${Math.max(0, left)}px`;
+  tip.style.top = `${topPx}px`;
+}
+
+function wireChartHover() {
+  const c = $('chart');
+  c.addEventListener('pointermove', (e) => {
+    const r = c.getBoundingClientRect();
+    chartHover = { x: e.clientX - r.left, y: e.clientY - r.top };
+    if (state.sim) drawChart(state.sim);
+  });
+  c.addEventListener('pointerleave', () => {
+    chartHover = null;
+    $('chartTip').hidden = true;
+    if (state.sim) drawChart(state.sim);
+  });
+}
+
 // ---------- start ----------
 
 buildSliders();
 $('shapeLegend').innerHTML = LEVEL_NAMES.map((n, i) => `<span>${shapeSvg(i, '#d9c8bd', 11)}${n}</span>`).join('');
 wireControls();
 wireChartTabs();
+wireChartHover();
 wirePanelTabs();
 wirePointer();
 globe.resize();

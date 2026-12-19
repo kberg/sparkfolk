@@ -22,6 +22,8 @@ export function yearLabel(year) {
 export const FOOD = 1;
 export const ORE = 2;
 export const FISH = 3;
+export const ROAD = 4; // the job of clearing a road
+export const ROAD_TO = { 1: 'food', 2: 'ore', 3: 'fishing shore' }; // where a road leads
 export const SEASONS = ['Spring', 'Summer', 'Autumn', 'Winter'];
 
 const S_IDLE = 0;
@@ -31,24 +33,43 @@ const S_RETURN = 3;
 const S_MIGRATE = 4;
 const S_WANDER = 5;
 const S_PLAY = 6;
-export const STATE = { IDLE: S_IDLE, GOTO: S_GOTO, HARVEST: S_HARVEST, RETURN: S_RETURN, MIGRATE: S_MIGRATE, WANDER: S_WANDER, PLAY: S_PLAY };
-export const STATE_NAMES = ['Resting', 'Heading out', 'Harvesting', 'Hauling home', 'Migrating', 'Searching', 'Playing'];
+const S_BUILD = 7;
+export const STATE = { IDLE: S_IDLE, GOTO: S_GOTO, HARVEST: S_HARVEST, RETURN: S_RETURN, MIGRATE: S_MIGRATE, WANDER: S_WANDER, PLAY: S_PLAY, BUILD: S_BUILD };
+export const STATE_NAMES = ['Resting', 'Heading out', 'Harvesting', 'Hauling home', 'Migrating', 'Searching', 'Playing', 'Building road'];
 
 // Morale (0-100). Play and a full belly raise it; work and hunger wear it down.
 const MORALE_START = 70;
-const SULK_BELOW = 25; // morale that starts a sulk
+const SULK_BELOW = 40; // morale that starts a sulk
 const SULK_RECOVER = 45; // morale needed before another sulk can start
 const SULK_TICKS = 40; // a sulk lasts at most 10 days
 
 const DX = [1, -1, 0, 0, 1, 1, -1, -1];
 const DY = [0, 0, 1, -1, 1, -1, 1, -1];
 const FAR = 65535;
-const BASE_SPEED = 0.22;
+const BASE_SPEED = 0.15; // off-road walking is slow going
 const TERRAIN_SPEED = [0.55, 1, 1, 0.75, 0.42, 0.3]; // water speed is for boats
-const FOOD_HUNGER = 30; // hunger removed by eating one unit of food
+
+// Roads. They belong to nobody: they're just cleared ground that is quicker
+// (2.4x plains speed, whatever the terrain) and safe to cross. Each
+// settlement remembers where its loads come from, and plans roads out to its
+// busiest field, mine or fishing shore; idle people clear them, home first.
+const ROAD_SPEED = 2.4;
+// Searches count a step onto a road as 1 and anywhere else as 2, so routes
+// bend toward roads. Distances in a settlement's field use the same units.
+const STEP_COST = 2;
+const ROAD_COST = 1;
+const PLAN_MIN_LOADS = 6; // loads from around a spot before it's worth a road
+const SPOT_FADE = 0.95; // every 10 days, older loads count for less
+const CLAIM_TICKS = 120; // a tile someone set out to clear is theirs for a month
+const ROAD_FADE = 0.02; // lost every 10 days unused: a road fades in ~4 years
+const WEAR_FADE = 0.97; // footsteps are forgotten slowly
+// Off a road and away from home, there's a small daily chance of being lost
+// in the wilds (0.05% a day = 4 ticks).
+const WILDS_RISK = 0.0005 / 4;
+const FOOD_HUNGER = 24; // hunger removed by eating one unit of food
 const FISH_HUNGER = 14; // fish are less filling
 const FISH_VALUE = FISH_HUNGER / FOOD_HUNGER; // one fish counts as this much food
-const HARVEST_TIME = [0, 6, 6, 3]; // by resource type; fishing is quick
+const HARVEST_TIME = [0, 6, 6, 3, 60]; // by job type; fishing is quick, clearing a road takes ~15 days
 const MAX_CREATURES = 5000;
 
 export const DEFAULT_PARAMS = {
@@ -60,12 +81,14 @@ export const DEFAULT_PARAMS = {
   carry: 4,
   vision: 14,
   migration: 1,
+  roads: 1,
   // planet
   regrowth: 1,
   seasons: 0.5,
   climate: 1,
   seaLevel: 0.3,
   abundance: 1,
+  wilds: 1,
   spin: 0.25,
 };
 
@@ -74,7 +97,13 @@ const NAME_A = ['Ve', 'To', 'Ma', 'Ka', 'Li', 'Ru', 'Sa', 'Ne', 'Do', 'Fi', 'Ga'
   'Elo', 'Ise', 'Oru', 'Ula', 'Pe', 'Qui', 'Ro', 'Ty', 'Wy', 'Mi', 'Da', 'Le', 'Su', 'Ny'];
 const NAME_B = ['la', 'rin', 'ko', 'na', 'th', 'ra', 'vin', 'sa', 'do', 'mi', 'ren', 'lo', 'x', 'ne', 'ka', 'ris',
   'ta', 'ven', 'li', 'mo', 'dra', 'nn', 'sk', 'wen'];
-const CAUSES = { starved: 'Died of hunger', old: 'Died of old age', drowned: 'Drowned', meteor: 'Killed by a meteor' };
+const CAUSES = {
+  starved: 'Died of hunger',
+  old: 'Died of old age',
+  drowned: 'Drowned',
+  meteor: 'Killed by a meteor',
+  wilds: 'Lost in the wilds',
+};
 
 export function personName(rand) {
   return NAME_A[Math.floor(rand() * NAME_A.length)] + NAME_B[Math.floor(rand() * NAME_B.length)];
@@ -99,7 +128,7 @@ export class Simulation {
     this.nextClusterId = 1;
     this.usedNames = new Set();
     this.meteors = []; // remembered so a saved game can recreate the craters
-    this.stats = { births: 0, deaths: 0, starved: 0, oldAge: 0, drowned: 0, killed: 0 };
+    this.stats = { births: 0, deaths: 0, starved: 0, oldAge: 0, drowned: 0, killed: 0, lost: 0, roads: 0 };
     this.version = 0; // bumps whenever terrain changes, so the renderer can refresh
 
     const N = world.W * world.H;
@@ -108,6 +137,14 @@ export class Simulation {
     this.prev = new Int32Array(N);
     this.dist = new Int32Array(N);
     this.queue = new Int32Array(N);
+    // Three rotating work lists for the cheapest-first searches (costs are 1 or 2).
+    this.buckets = [new Int32Array(N), new Int32Array(N), new Int32Array(N)];
+    this.blen = new Int32Array(3);
+    // Roads (0 = none, up to 1 = in fresh use) and footstep wear, per tile.
+    if (!world.road) world.road = new Float32Array(N);
+    if (!world.wear) world.wear = new Float32Array(N);
+    this.roadVersion = 0; // bumps when roads appear or vanish
+    this.fieldCursor = 0;
   }
 
   // ---------- helpers ----------
@@ -174,78 +211,143 @@ export class Simulation {
 
   // Breadth-first search out to `radius` steps looking for a tile with at
   // least one unit of a resource. Returns { path, type } or null.
-  findResource(start, type, radius) {
-    const { W, H, terrain } = this.world;
-    const store = type === FOOD ? this.world.food : this.world.ore;
-    const fishing = type === FISH;
+  // Cheapest-first search over tiles from start. A step onto a road costs
+  // ROAD_COST and any other step STEP_COST, so routes bend toward roads.
+  // Calls visit(i, cost) for each tile in order of cost; returning true
+  // stops. Afterwards this.prev holds the routes (see buildPath).
+  search(start, maxCost, allowWater, visit) {
+    const { W, H, terrain, road } = this.world;
     const s = ++this.stamp;
-    const { mark, prev, dist, queue } = this;
-    let head = 0;
-    let tail = 0;
-    queue[tail++] = start;
+    const { mark, prev, dist, buckets, blen } = this;
+    blen[0] = blen[1] = blen[2] = 0;
     mark[start] = s;
     dist[start] = 0;
     prev[start] = -1;
+    buckets[0][blen[0]++] = start;
+    let pending = 1;
+    for (let d = 0; pending > 0; d++) {
+      const b = d % 3;
+      const bucket = buckets[b];
+      for (let j = 0; j < blen[b]; j++) {
+        const i = bucket[j];
+        if (dist[i] !== d) continue; // reached more cheaply since
+        if (visit(i, d)) return;
+        const x = i % W;
+        const y = (i / W) | 0;
+        for (let k = 0; k < 8; k++) {
+          const ny = y + DY[k];
+          if (ny < 0 || ny >= H) continue;
+          const n = ny * W + ((x + DX[k] + W) % W);
+          const t = terrain[n];
+          if (t === T.ICE || (t === T.WATER && !allowWater)) continue;
+          const nd = d + (road[n] > 0 ? ROAD_COST : STEP_COST);
+          if (nd > maxCost || (mark[n] === s && dist[n] <= nd)) continue;
+          mark[n] = s;
+          dist[n] = nd;
+          prev[n] = i;
+          const nb = nd % 3;
+          buckets[nb][blen[nb]++] = n;
+          pending++;
+        }
+      }
+      pending -= blen[b];
+      blen[b] = 0;
+    }
+  }
+
+  // Nearby tiles holding a resource (or, for fish, a shore with fish next to
+  // it), within `radius` steps of open ground. Roads stretch the reach.
+  findResource(start, type, radius) {
+    const { terrain } = this.world;
+    const store = type === FOOD ? this.world.food : this.world.ore;
+    const fishing = type === FISH;
     const found = [];
-    while (head < tail) {
-      const i = queue[head++];
-      const d = dist[i];
+    this.search(start, radius * STEP_COST, false, (i) => {
       if (fishing ? this.fishNear(i) >= 0 : store[i] >= 1 && isWalkable(terrain[i])) {
         found.push(i);
-        if (found.length >= 4) break;
+        if (found.length >= 4) return true;
       }
-      if (d >= radius) continue;
-      const x = i % W;
-      const y = (i / W) | 0;
-      for (let k = 0; k < 8; k++) {
-        const ny = y + DY[k];
-        if (ny < 0 || ny >= H) continue;
-        const n = ny * W + ((x + DX[k] + W) % W);
-        if (mark[n] === s || !isWalkable(terrain[n])) continue;
-        mark[n] = s;
-        dist[n] = d + 1;
-        prev[n] = i;
-        queue[tail++] = n;
-      }
-    }
+      return false;
+    });
     if (!found.length) return null;
     const target = found[Math.floor(this.rand() * found.length)];
     return { path: this.buildPath(target), type };
   }
 
-  // Shortest path from start to goal. With allowWater, the walkers can use
+  // Cheapest path from start to goal. With allowWater, the walkers can use
   // boats and cross sea tiles.
   findPath(start, goal, allowWater, maxDepth = 400) {
-    const { W, H, terrain } = this.world;
-    const s = ++this.stamp;
-    const { mark, prev, dist, queue } = this;
-    let head = 0;
-    let tail = 0;
-    queue[tail++] = start;
-    mark[start] = s;
-    dist[start] = 0;
-    prev[start] = -1;
-    while (head < tail) {
-      const i = queue[head++];
-      if (i === goal) return this.buildPath(goal);
-      const d = dist[i];
-      if (d >= maxDepth) continue;
+    let ok = false;
+    this.search(start, maxDepth * STEP_COST, allowWater, (i) => (ok = i === goal));
+    return ok ? this.buildPath(goal) : null;
+  }
+
+  // ---------- road plans ----------
+  // A settlement's best collecting spot to build a road to: lots of loads
+  // brought home from around it (food, ore and fish alike), and far away -
+  // roads reach out, they don't pave the doorstep. At least 4 tiles out.
+  pickRoadTarget(cl) {
+    const sp = cl.spots;
+    if (!sp) return null;
+    const { W, road } = this.world;
+    const keys = Object.keys(sp).map(Number);
+    const planned = (cl.roadPlans || []).map((pl) => pl.target);
+    let best = null;
+    let bs = 0;
+    for (const i of keys) {
+      if (road[i] > 0 || !this.walkable(i)) continue;
       const x = i % W;
       const y = (i / W) | 0;
-      for (let k = 0; k < 8; k++) {
-        const ny = y + DY[k];
-        if (ny < 0 || ny >= H) continue;
-        const n = ny * W + ((x + DX[k] + W) % W);
-        if (mark[n] === s) continue;
-        const t = terrain[n];
-        if (t === T.ICE || (t === T.WATER && !allowWater)) continue;
-        mark[n] = s;
-        dist[n] = d + 1;
-        prev[n] = i;
-        queue[tail++] = n;
+      const far = this.gridDist(x, y, cl.x, cl.y);
+      if (far < 4) continue;
+      if (planned.some((t) => this.gridDist(x, y, t % W, (t / W) | 0) <= 2)) continue;
+      let n = 0;
+      for (const j of keys) if (this.gridDist(x, y, j % W, (j / W) | 0) <= 2) n += sp[j].n;
+      if (n < PLAN_MIN_LOADS) continue;
+      const score = n * far;
+      if (score > bs) {
+        bs = score;
+        best = { target: i, type: sp[i].type };
       }
     }
-    return null;
+    return best;
+  }
+
+  // Plan a road from home to the busiest spot, along the cheapest route
+  // (which reuses roads already there, anyone's).
+  makeRoadPlan(cl) {
+    const t = this.pickRoadTarget(cl);
+    if (!t) return null;
+    const { road } = this.world;
+    const path = this.findPath(cl.idx, t.target, false, Math.round(this.params.vision) * 2);
+    if (!path || !path.length || path.every((i) => road[i] > 0)) {
+      cl.spots[t.target].n = 0; // unreachable, or already connected
+      return null;
+    }
+    const plan = { target: t.target, type: t.type, route: path, claims: {}, made: this.tick };
+    cl.roadPlans.push(plan);
+    return plan;
+  }
+
+  planCleared(plan) {
+    const road = this.world.road;
+    let n = 0;
+    for (const i of plan.route) if (road[i] > 0) n++;
+    return n;
+  }
+
+  // The first tile along the plan, from home, that still needs clearing and
+  // nobody is already on. -1 if none.
+  nextPlanTile(plan) {
+    const road = this.world.road;
+    for (let k = 0; k < plan.route.length; k++) {
+      const i = plan.route[k];
+      if (road[i] > 0) continue;
+      const claimed = plan.claims[i];
+      if (claimed !== undefined && this.tick - claimed < CLAIM_TICKS) continue;
+      return k;
+    }
+    return -1;
   }
 
   buildPath(target) {
@@ -319,6 +421,14 @@ export class Simulation {
 
   deposit(c, cl) {
     if (c.carry > 0 && c.done) c.done.trips++;
+    // Remember where loads come from, so roads can be planned to the busiest spots.
+    if (c.carry > 0 && c.harvestAt >= 0) {
+      const sp = cl.spots || (cl.spots = {});
+      const e = sp[c.harvestAt] || (sp[c.harvestAt] = { n: 0, type: c.carryType });
+      e.n++;
+      e.type = c.carryType;
+    }
+    c.harvestAt = -1;
     if (c.carryType === FOOD) cl.food += c.carry;
     else if (c.carryType === ORE) cl.ore += c.carry;
     else if (c.carryType === FISH) cl.fish += c.carry;
@@ -328,31 +438,114 @@ export class Simulation {
 
   // Each settlement keeps a distance map over all reachable land, so anyone
   // hauling goods home just walks "downhill" on it.
+  // Cost of the cheapest way home from every tile (in search units: 2 a
+  // step, 1 on a road). Creatures walk home downhill on it.
   computeField(cl) {
-    const { W, H, terrain } = this.world;
+    const { W, H, terrain, road } = this.world;
     if (!cl.field) cl.field = new Uint16Array(W * H);
     const f = cl.field;
     f.fill(FAR);
+    cl.fieldVersion = this.roadVersion;
     if (!isWalkable(terrain[cl.idx])) return;
-    const q = this.queue;
-    let head = 0;
-    let tail = 0;
-    q[tail++] = cl.idx;
+    const { buckets, blen } = this;
+    blen[0] = blen[1] = blen[2] = 0;
     f[cl.idx] = 0;
-    while (head < tail) {
-      const i = q[head++];
-      const d = f[i] + 1;
-      const x = i % W;
-      const y = (i / W) | 0;
-      for (let k = 0; k < 8; k++) {
-        const ny = y + DY[k];
-        if (ny < 0 || ny >= H) continue;
-        const n = ny * W + ((x + DX[k] + W) % W);
-        if (f[n] <= d || !isWalkable(terrain[n])) continue;
-        f[n] = d;
-        q[tail++] = n;
+    buckets[0][blen[0]++] = cl.idx;
+    let pending = 1;
+    for (let d = 0; pending > 0; d++) {
+      const b = d % 3;
+      const bucket = buckets[b];
+      for (let j = 0; j < blen[b]; j++) {
+        const i = bucket[j];
+        if (f[i] !== d) continue;
+        const x = i % W;
+        const y = (i / W) | 0;
+        for (let k = 0; k < 8; k++) {
+          const ny = y + DY[k];
+          if (ny < 0 || ny >= H) continue;
+          const n = ny * W + ((x + DX[k] + W) % W);
+          if (!isWalkable(terrain[n])) continue;
+          const nd = d + (road[n] > 0 ? ROAD_COST : STEP_COST);
+          if (f[n] <= nd || nd >= FAR) continue;
+          f[n] = nd;
+          const nb = nd % 3;
+          buckets[nb][blen[nb]++] = n;
+          pending++;
+        }
+      }
+      pending -= blen[b];
+      blen[b] = 0;
+    }
+  }
+
+  // Roads changed: refresh one out-of-date settlement field (round robin).
+  refreshAField() {
+    const cs = this.clusters;
+    for (let k = 0; k < cs.length; k++) {
+      const cl = cs[(this.fieldCursor + k) % cs.length];
+      if (cl.alive && cl.fieldVersion !== this.roadVersion) {
+        this.computeField(cl);
+        this.fieldCursor = (this.fieldCursor + k + 1) % cs.length;
+        return;
       }
     }
+  }
+
+  // Unused roads fade away; old footsteps are forgotten.
+  fadeRoads() {
+    const { road, wear } = this.world;
+    for (let i = 0; i < road.length; i++) {
+      if (road[i] > 0) {
+        road[i] -= ROAD_FADE;
+        if (road[i] <= 0) {
+          road[i] = 0;
+          this.roadVersion++;
+        }
+      }
+      if (wear[i] > 0) wear[i] *= WEAR_FADE;
+    }
+    for (const cl of this.clusters) {
+      if (!cl.alive || !cl.spots) continue;
+      for (const k in cl.spots) {
+        const e = cl.spots[k];
+        e.n *= SPOT_FADE;
+        if (e.n < 0.3) delete cl.spots[k];
+      }
+    }
+  }
+
+  // Wipe every road and footpath off the planet, and all road plans.
+  clearRoads() {
+    this.world.road.fill(0);
+    this.world.wear.fill(0);
+    for (const cl of this.clusters) cl.roadPlans = [];
+    for (const c of this.creatures) {
+      if (c.alive && (c.state === S_BUILD || (c.state === S_GOTO && c.jobType === ROAD))) {
+        c.state = S_RETURN;
+        c.next = -1;
+      }
+    }
+    this.roadVersion++;
+    this.version++; // redraw
+    this.log('Every road on the planet is wiped away.', 'info');
+  }
+
+  // A footstep on tile i: keeps a road fresh, or wears the ground.
+  tread(i) {
+    const { road, wear } = this.world;
+    if (road[i] > 0) road[i] = 1;
+    else wear[i] += 1;
+  }
+
+  isRoad(i) {
+    return this.world.road[i] > 0;
+  }
+
+  // Away from roads and from home, the wilds are a little dangerous.
+  inWilds(c) {
+    if (this.world.road[this.tileOf(c)] > 0) return false;
+    const cl = c.cluster;
+    return !(cl && cl.alive && this.gridDist(Math.floor(c.x), Math.floor(c.y), cl.x, cl.y) <= 2);
   }
 
   localResources(x, y, r = 4) {
@@ -392,6 +585,7 @@ export class Simulation {
       housing: 0,
       pop: 0,
       peak: 0,
+      roadsBuilt: 0, // road tiles cleared by people living here
       births: 0,
       alive: true,
       founded: this.tick,
@@ -412,7 +606,7 @@ export class Simulation {
       name: personName(this.rand),
       born: cl.name,
       bornAt: this.tick - age,
-      done: { food: 0, fish: 0, ore: 0, trips: 0, dist: 0 },
+      done: { food: 0, fish: 0, ore: 0, trips: 0, dist: 0, roads: 0 },
       story: [],
       x: x + 0.5 + (this.rand() - 0.5) * 0.4,
       y: y + 0.5 + (this.rand() - 0.5) * 0.4,
@@ -489,7 +683,18 @@ export class Simulation {
       this.updateClusters();
       this.creatures = this.creatures.filter((c) => c.alive);
     }
-    if (this.tick % 40 === 0) this.recordHistory();
+    if (this.tick % 8 === 0) this.refreshAField();
+    if (this.tick % 40 === 0) {
+      this.fadeRoads();
+      this.recordHistory();
+    }
+  }
+
+  roadCount() {
+    const road = this.world.road;
+    let n = 0;
+    for (let i = 0; i < road.length; i++) if (road[i] > 0) n++;
+    return n;
   }
 
   // A snapshot every 40 ticks for the graphs.
@@ -505,7 +710,7 @@ export class Simulation {
       fish += cl.fish;
       ore += cl.ore;
     }
-    const jobs = { farming: 0, fishing: 0, mining: 0, migrating: 0, playing: 0, other: 0 };
+    const jobs = { farming: 0, fishing: 0, mining: 0, building: 0, migrating: 0, playing: 0, other: 0 };
     let moraleSum = 0;
     let sulking = 0;
     for (const c of this.creatures) {
@@ -514,6 +719,7 @@ export class Simulation {
       if (c.sulk > 0) sulking++;
       if (c.state === S_MIGRATE) jobs.migrating++;
       else if (c.state === S_PLAY) jobs.playing++;
+      else if (c.state === S_BUILD || (c.state === S_GOTO && c.jobType === ROAD)) jobs.building++;
       else if (c.state === S_GOTO || c.state === S_HARVEST || (c.state === S_RETURN && c.carry > 0)) {
         if (c.jobType === FOOD) jobs.farming++;
         else if (c.jobType === FISH) jobs.fishing++;
@@ -531,6 +737,8 @@ export class Simulation {
       births: this.stats.births,
       deaths: this.stats.deaths,
       starved: this.stats.starved,
+      lost: this.stats.lost,
+      roads: this.roadCount(),
       morale: this.creatures.length ? moraleSum / this.creatures.length : 0,
       sulking,
       ...jobs,
@@ -646,6 +854,7 @@ export class Simulation {
     if (cause === 'starved') this.stats.starved++;
     else if (cause === 'old') this.stats.oldAge++;
     else if (cause === 'drowned') this.stats.drowned++;
+    else if (cause === 'wilds') this.stats.lost++;
     else this.stats.killed++;
   }
 
@@ -654,8 +863,9 @@ export class Simulation {
     const { W, terrain } = this.world;
     const tx = (idx % W) + 0.5;
     const ty = ((idx / W) | 0) + 0.5;
-    const step =
-      BASE_SPEED * this.params.speed * TERRAIN_SPEED[terrain[this.tileOf(c)]] * this.climate().speed[this.rowOf(c)];
+    const at = this.tileOf(c);
+    const ground = this.world.road[at] > 0 ? ROAD_SPEED : TERRAIN_SPEED[terrain[at]];
+    const step = BASE_SPEED * this.params.speed * ground * this.climate().speed[this.rowOf(c)];
     let dx = tx - c.x;
     if (dx > W / 2) dx -= W;
     else if (dx < -W / 2) dx += W;
@@ -665,6 +875,7 @@ export class Simulation {
       c.x = tx;
       c.y = ty;
       if (c.done) c.done.dist += d;
+      if (terrain[idx] !== T.WATER) this.tread(idx);
       return true;
     }
     if (c.done) c.done.dist += step;
@@ -681,6 +892,7 @@ export class Simulation {
     if (c.hunger > (c.sulk > 0 ? 72 : 60) && !this.skipsMeal(c)) this.eatCarried(c);
     if (c.hunger >= 100) return this.kill(c, 'starved');
     if (c.age > c.maxAge) return this.kill(c, 'old');
+    if (p.wilds > 0 && this.rand() < WILDS_RISK * p.wilds && this.inWilds(c)) return this.kill(c, 'wilds');
 
     switch (c.state) {
       case S_IDLE: return this.doIdle(c);
@@ -690,6 +902,7 @@ export class Simulation {
       case S_MIGRATE: return this.doMigrate(c);
       case S_WANDER: return this.doWander(c);
       case S_PLAY: return this.doPlay(c);
+      case S_BUILD: return this.doBuild(c);
     }
   }
 
@@ -697,9 +910,9 @@ export class Simulation {
     let m = c.morale;
     if (c.state === S_PLAY) m += 1.2;
     else if (c.state === S_IDLE) m -= 0.01;
-    else m -= 0.045; // working and travelling wear them down
+    else m -= 0.055; // working and travelling wear them down
     if (c.hunger < 35) m += 0.03;
-    else if (c.hunger > 65) m -= 0.08;
+    else if (c.hunger > 65) m -= 0.1;
     c.morale = m < 0 ? 0 : m > 100 ? 100 : m;
     // Low morale brings a short sulk. It ends by itself, and they can't sulk
     // again until their spirits have recovered.
@@ -754,7 +967,82 @@ export class Simulation {
     const famine = this.edible(cl) < cl.pop && c.morale > 30;
     const pPlay = c.morale < 60 ? 0.15 + (60 - c.morale) / 60 : 0.04;
     if (!famine && this.rand() < pPlay) return this.startPlay(c);
+    // When there's food to spare, some clear roads where people walk most.
+    const p = this.params;
+    if (!famine && p.roads > 0 && this.edible(cl) > cl.pop * 4 && this.rand() < 0.008 * p.roads && this.startBuild(c)) return;
     this.chooseJob(c);
+  }
+
+  startBuild(c) {
+    const cl = c.cluster;
+    if (this.tick < (cl.nextRoadLook || 0)) return false;
+    const plans = cl.roadPlans || (cl.roadPlans = []);
+    // Drop plans that are finished, too old, or lead somewhere gone.
+    for (let j = plans.length - 1; j >= 0; j--) {
+      const pl = plans[j];
+      if (
+        this.planCleared(pl) >= pl.route.length ||
+        this.tick - pl.made > 3 * YEAR ||
+        pl.route.some((i) => !this.walkable(i))
+      ) plans.splice(j, 1);
+    }
+    let plan = null;
+    let k = -1;
+    for (const pl of plans) {
+      k = this.nextPlanTile(pl);
+      if (k >= 0) {
+        plan = pl;
+        break;
+      }
+    }
+    // Camps and villages work on one road at a time, towns and cities two.
+    if (!plan && plans.length < (cl.pop >= 30 ? 2 : 1)) {
+      plan = this.makeRoadPlan(cl);
+      if (plan) k = this.nextPlanTile(plan);
+    }
+    if (!plan || k < 0) {
+      cl.nextRoadLook = this.tick + 40; // nothing to clear; look again in 10 days
+      return false;
+    }
+    plan.claims[plan.route[k]] = this.tick;
+    c.jobType = ROAD;
+    c.roadTo = plan.type;
+    c.path = plan.route.slice(0, k + 1);
+    c.pathI = 0;
+    c.next = -1;
+    c.state = S_GOTO;
+    return true;
+  }
+
+  // Clear the ground here into road, then head home.
+  doBuild(c) {
+    if (--c.timer > 0) return;
+    const i = this.tileOf(c);
+    if (this.world.road[i] <= 0 && this.walkable(i)) {
+      this.world.road[i] = 1;
+      this.world.wear[i] = 0;
+      this.roadVersion++;
+      this.stats.roads++;
+      if (c.cluster) c.cluster.roadsBuilt = (c.cluster.roadsBuilt || 0) + 1;
+      if (c.done) {
+        if (!c.done.roads && c.cluster) this.story(c, `Cleared a first stretch of road near ${c.cluster.name}`);
+        c.done.roads = (c.done.roads || 0) + 1;
+      }
+      const cl = c.cluster;
+      for (const pl of (cl && cl.roadPlans) || []) {
+        if (!pl.route.includes(i)) continue;
+        delete pl.claims[i];
+        if (this.planCleared(pl) >= pl.route.length) {
+          const what = ROAD_TO[pl.type] || 'work';
+          this.story(c, `Finished the road from ${cl.name} to the ${what}`);
+          this.log(`${cl.name} finishes a road to its ${what}.`, 'info');
+          cl.roadPlans.splice(cl.roadPlans.indexOf(pl), 1);
+        }
+        break;
+      }
+    }
+    c.state = S_RETURN;
+    c.next = -1;
   }
 
   chooseJob(c) {
@@ -805,7 +1093,7 @@ export class Simulation {
     if (this.moveTo(c, next)) {
       c.pathI++;
       if (c.pathI >= c.path.length) {
-        c.state = S_HARVEST;
+        c.state = c.jobType === ROAD ? S_BUILD : S_HARVEST;
         c.timer = this.harvestTime(c, c.jobType);
         c.path = null;
       }
@@ -833,6 +1121,7 @@ export class Simulation {
       store[i] -= amt;
     }
     if (amt > 0) {
+      c.harvestAt = i;
       if (c.done) c.done[type === FOOD ? 'food' : type === FISH ? 'fish' : 'ore'] += amt;
       if (c.carryType !== type) c.carry = 0;
       c.carry += amt;
@@ -941,7 +1230,7 @@ export class Simulation {
     const x = here % W;
     const y = (here / W) | 0;
     let best = null;
-    let bd = 25;
+    let bd = 25 * STEP_COST; // within about 25 steps
     for (const cl of this.clusters) {
       if (!cl.alive) continue;
       const d = cl.field[here];
@@ -1074,7 +1363,7 @@ export class Simulation {
       const d = cl.field[i];
       let travel;
       let land = true;
-      if (d !== FAR) travel = d;
+      if (d !== FAR) travel = d / STEP_COST; // in steps of open ground
       else if (boat) {
         travel = this.gridDist(cl.x, cl.y, x, y) * 1.5;
         land = false;
@@ -1188,6 +1477,15 @@ export class Simulation {
   }
 
   afterTerrainChange(floodVerb) {
+    // Flooded or frozen ground loses its road.
+    const { road, wear, terrain } = this.world;
+    for (let i = 0; i < road.length; i++) {
+      if ((road[i] > 0 || wear[i] > 0) && !isWalkable(terrain[i])) {
+        road[i] = 0;
+        wear[i] = 0;
+      }
+    }
+    this.roadVersion++;
     for (const cl of this.clusters) {
       if (cl.alive && !this.walkable(cl.idx)) this.destroyCluster(cl, `${floodVerb} ${cl.name}.`, 'death');
     }
@@ -1269,6 +1567,8 @@ export class Simulation {
     this.tilesInRadius(x, y, R + 2, (i, t) => {
       w.food[i] = 0;
       w.fish[i] = 0;
+      w.road[i] = 0; // roads and footpaths are blasted away too
+      w.wear[i] = 0;
       w.foodCap[i] *= Math.min(1, t * 0.8);
       // Meteors bring metal.
       w.oreCap[i] = Math.min(ORE_MAX * 1.5, w.oreCap[i] + ORE_MAX * (1 - t));
@@ -1280,6 +1580,29 @@ export class Simulation {
     for (let i = 0; i < w.fish.length; i++) w.fish[i] = Math.min(w.fish[i], w.fishCap[i]);
     this.log(`Meteor strike! ${victims} creature${victims === 1 ? '' : 's'} lost.`, 'death');
     this.afterTerrainChange('Crater waters drown');
+    this.meteorFright(x, y);
+  }
+
+  // A strike near a settlement shakes the people who live there: up to 40
+  // morale lost right beside the blast, fading to nothing 20 tiles away.
+  meteorFright(x, y) {
+    const REACH = 20;
+    const shaken = new Map();
+    for (const cl of this.clusters) {
+      if (!cl.alive) continue;
+      const d = this.gridDist(cl.x, cl.y, x, y);
+      if (d < REACH) shaken.set(cl, 40 * (1 - d / REACH));
+    }
+    if (!shaken.size) return;
+    for (const c of this.creatures) {
+      const drop = c.alive && shaken.get(c.cluster);
+      if (!drop) continue;
+      c.morale = Math.max(0, c.morale - drop);
+      if (drop >= 15) this.story(c, `Shaken by a meteor strike near ${c.cluster.name}`);
+    }
+    const names = [...shaken.keys()].sort((a, b) => shaken.get(b) - shaken.get(a)).map((cl) => cl.name);
+    const list = names.length > 3 ? `${names.slice(0, 3).join(', ')} and ${names.length - 3} more` : names.join(', ');
+    this.log(`The strike shakes ${list}. Spirits fall.`, 'info');
     return null;
   }
 
@@ -1314,6 +1637,8 @@ export class Simulation {
         oreCap: packArray(w.oreCap),
         fish: packArray(w.fish),
         fishCap: packArray(w.fishCap),
+        road: packArray(w.road),
+        wear: packArray(w.wear),
       },
       clusters: this.clusters.map((cl) => {
         const { field, ...rest } = cl;
@@ -1345,13 +1670,15 @@ export class Simulation {
     world.abundance = wd.abundance;
     colorize(world);
     for (const k of ['food', 'foodCap', 'ore', 'oreCap', 'fish', 'fishCap']) unpackArray(wd[k], world[k]);
+    if (wd.road) unpackArray(wd.road, world.road); // saves from before roads have none
+    if (wd.wear) unpackArray(wd.wear, world.wear);
 
     sim.tick = data.tick;
     sim.rand.setState(data.rand);
     sim.nextCreatureId = data.nextCreatureId;
     sim.nextClusterId = data.nextClusterId;
     sim.usedNames = new Set(data.usedNames);
-    sim.stats = data.stats;
+    sim.stats = { lost: 0, roads: 0, ...data.stats };
     sim.events = data.events;
     sim.history = data.history;
     sim.ruins = data.ruins;
@@ -1367,7 +1694,7 @@ export class Simulation {
         c.name = personName(Math.random);
         c.born = c.cluster >= 0 ? data.clusters[c.cluster].name : 'parts unknown';
         c.bornAt = data.tick - c.age;
-        c.done = { food: 0, fish: 0, ore: 0, trips: 0, dist: 0 };
+        c.done = { food: 0, fish: 0, ore: 0, trips: 0, dist: 0, roads: 0 };
         c.story = [];
       }
     }

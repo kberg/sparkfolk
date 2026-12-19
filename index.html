@@ -69,7 +69,7 @@
         <ul>
           <li><span class="chip food"></span><b>Food</b> (fungal groves) grows in patches on low, fertile land, especially near water.</li>
           <li><span class="chip ore"></span><b>Ore</b> is found mostly in highlands and mountains.</li>
-          <li><span class="chip fish"></span><b>Fish</b> live in shallow coastal water. They're easy to catch from the shore and breed back quickly, but a fish fills a belly only about half as much as food, and it spoils faster. Settlements near the water lean on them.</li>
+          <li><span class="chip fish"></span><b>Fish</b> live in shallow coastal water. They're easy to catch from the shore and breed back quickly, but a fish fills a belly only a little over half as much as food, and it spoils faster. Settlements near the water lean on them.</li>
           <li>Most of the planet has none of these. Harvested patches regrow slowly, food faster than ore.</li>
         </ul>
       </section>
@@ -107,6 +107,17 @@
       </section>
 
       <section>
+        <h3>🛤 Roads and the wilds</h3>
+        <ul>
+          <li>Each settlement remembers where its loads come from. When it has food to spare, it plans a <b>road out to a busy field, mine or fishing shore</b> (the farther and busier, the better), and people clear it bit by bit, from home outward. They show a little <b>⛏</b> while they work. A settlement's page shows its road plans.</li>
+          <li>Roads belong to nobody. Anyone can use them, and they show on the globe as <b>pale dusty tracks</b>. A settlement's page counts the road tiles its people have cleared.</li>
+          <li>Walking on a road is <b>more than twice as fast</b> as open ground, whatever the terrain, and people pick routes that use roads.</li>
+          <li>Away from roads and home, there's a small daily chance of being <b>lost in the wilds</b> (0.05% a day). Roads are safe.</li>
+          <li>Roads nobody walks on fade away over a few years. <b>🧹 Remove all roads</b> (under the Planet sliders) wipes them all at once.</li>
+        </ul>
+      </section>
+
+      <section>
         <h3>🧭 Migration</h3>
         <ul>
           <li>Crowding, hunger, empty land nearby, or just being big makes settlers want to leave.</li>
@@ -122,14 +133,15 @@
           <li><kbd>1</kbd> <b>Inspect</b>: click a settlement, a creature, or land to see details.</li>
           <li><kbd>2</kbd> <b>Tribe</b>: drop six new creatures onto dry land.</li>
           <li><kbd>3</kbd> <b>Bloom</b>: make an area fertile and full of food.</li>
-          <li><kbd>4</kbd> <b>Meteor</b>: destroys everything it hits and leaves a crater, but the crater is rich in ore.</li>
+          <li><kbd>4</kbd> <b>Meteor</b>: destroys everything it hits, roads included, and leaves a crater, but the crater is rich in ore. Settlements nearby are shaken, and their people's morale drops.</li>
         </ul>
       </section>
 
       <section>
         <h3>🎚 Sliders</h3>
         <ul>
-          <li><b>Creature sliders</b> change how they breed, eat, age, move, carry, search and migrate. Changes apply right away (lifespan applies to newborns).</li>
+          <li><b>Creature sliders</b> change how they breed, eat, age, move, carry, search, migrate and build roads. Changes apply right away (lifespan applies to newborns).</li>
+          <li><b>Wilds danger</b> sets the daily risk off the roads; 0 makes the wilds safe.</li>
           <li><b>Sea level</b> floods or drains the land live. Settlements under water are lost.</li>
           <li><b>Resource abundance</b> applies when you make a <b>New planet</b>.</li>
           <li>Each panel has a <b>reset</b> link.</li>
@@ -179,6 +191,7 @@
         <span><i style="background:#fad246"></i>Ore</span>
         <span><i style="background:#78e1ff"></i>Fish</span>
         <span><i style="background:#fff"></i>Migrants</span>
+        <span><i style="background:#ebcd96"></i>Roads</span>
         <span id="shapeLegend" class="shape-legend"></span>
       </div>
       <div class="hint">Drag to roll the planet · scroll or pinch to zoom</div>
@@ -209,7 +222,10 @@
             <button role="tab" data-chart="jobs" title="What everyone is doing">Jobs</button>
             <button role="tab" data-chart="morale" title="Average morale and sulking">Morale</button>
           </div>
-          <canvas id="chart"></canvas>
+          <div class="chart-wrap">
+            <canvas id="chart"></canvas>
+            <div class="chart-tip" id="chartTip" hidden></div>
+          </div>
           <div class="chart-key" id="chartKey"></div>
           <label class="range-row" title="How much history the graph shows">
             <span>Show</span>
@@ -233,6 +249,7 @@
       <section class="card">
         <h2>Planet <button class="link" data-reset="planet">reset</button></h2>
         <div id="planetSliders" class="sliders"></div>
+        <button id="clearRoads" class="wide-btn" title="Wipe every road off the planet">🧹 Remove all roads</button>
       </section>
 
       <section class="card">

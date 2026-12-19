@@ -353,7 +353,7 @@ export class Globe {
         const f = cl.field;
         for (let i = 0; i < f.length; i++) {
           const d = f[i];
-          if (d <= reach && d < best[i]) {
+          if (d <= reach * 2 && d < best[i]) { // field counts 2 a step
             best[i] = d;
             tex[i] = col;
           }
@@ -361,6 +361,39 @@ export class Globe {
       }
     }
     this.composite(mode !== 'none');
+    this.collectRoads();
+  }
+
+  // Roads as a list of segments joining the middles of neighbouring road
+  // tiles (each pair once), drawn as smooth lines every frame.
+  collectRoads() {
+    const { road, W, H } = this.world;
+    const segs = [];
+    if (road) {
+      const DXS = [1, 1, 0, -1];
+      const DYS = [0, 1, 1, 1];
+      for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
+          const v = road[y * W + x];
+          if (v <= 0) continue;
+          let joined = false;
+          for (let k = 0; k < 4; k++) {
+            const ny = y + DYS[k];
+            if (ny >= H) continue;
+            const nx = (x + DXS[k] + W) % W;
+            const nv = road[ny * W + nx];
+            if (nv <= 0) continue;
+            // Skip a diagonal when the two straight steps around it are both road.
+            if (k === 1 && road[y * W + nx] > 0 && road[ny * W + x] > 0) continue;
+            if (k === 3 && road[y * W + nx] > 0 && road[ny * W + x] > 0) continue;
+            segs.push(x + 0.5, y + 0.5, x + DXS[k] + 0.5, ny + 0.5, Math.min(v, nv));
+            joined = true;
+          }
+          if (!joined) segs.push(x + 0.5, y + 0.5, x + 0.5, y + 0.5, v); // a lone tile: a dot
+        }
+      }
+    }
+    this.roadSegs = segs;
   }
 
   composite(useOverlay) {
@@ -642,6 +675,37 @@ export class Globe {
     const p = { x: 0, y: 0, w: 0 };
     const zs = Math.sqrt(this.zoom);
 
+    // Roads: pale, smooth lines a quarter of a tile wide, fading with disuse.
+    const segs = this.roadSegs;
+    if (segs && segs.length) {
+      const q = { x: 0, y: 0, w: 0 };
+      const pxPerTile = (TAU * this._R) / this.world.W;
+      ctx.lineWidth = Math.max(1.2, pxPerTile * 0.24);
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      // Three passes by freshness, so each is one path.
+      for (const [lo, hi, alpha] of [[0, 0.34, 0.35], [0.34, 0.67, 0.55], [0.67, 2, 0.75]]) {
+        ctx.beginPath();
+        let any = false;
+        for (let k = 0; k < segs.length; k += 5) {
+          const v = segs[k + 4];
+          if (v <= lo || v > hi) continue;
+          this.project(segs[k], segs[k + 1], p);
+          if (p.w < 0.02) continue;
+          this.project(segs[k + 2], segs[k + 3], q);
+          if (q.w < 0.02) continue;
+          if (Math.abs(p.x - q.x) > pxPerTile * 3) continue; // wrapped across the date line
+          ctx.moveTo(p.x, p.y);
+          ctx.lineTo(q.x === p.x && q.y === p.y ? q.x + 0.01 : q.x, q.y);
+          any = true;
+        }
+        if (!any) continue;
+        ctx.strokeStyle = `rgba(236, 210, 160, ${alpha})`;
+        ctx.stroke();
+      }
+      ctx.lineCap = 'butt';
+    }
+
     // Ruins
     ctx.strokeStyle = 'rgba(40,20,15,0.55)';
     ctx.lineWidth = 1;
@@ -761,6 +825,15 @@ export class Globe {
       drawSpark(ctx, p.x, p.y, now + c.id * 0.61, Math.max(1, Math.min(1.8, zs)), c.id);
     }
 
+    // Road builders get a little pick that swings as they work.
+    const pk = Math.max(1, Math.min(1.7, zs));
+    for (const c of sim.creatures) {
+      if (!c.alive || c.state !== 7) continue;
+      this.projectCreature(c, blend, p);
+      if (p.w < 0.05) continue;
+      drawPick(ctx, p.x + 3 * pk, p.y - 7 * pk, Math.sin(now * 6 + c.id) * 0.6, pk);
+    }
+
     // Tool cursor
     if (opts.cursor) {
       const { x, y, radius } = opts.cursor;
@@ -818,6 +891,36 @@ function drawSpark(ctx, x, y, t, scale, seed) {
     ctx.arc(x + Math.cos(a) * 8 * scale, yy + Math.sin(a) * 4 * scale, 1.6 * scale, 0, TAU);
     ctx.fill();
   }
+}
+
+// A tiny pickaxe: wooden handle, grey curved head. `swing` tilts it.
+function drawPick(ctx, x, y, swing, scale) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(-0.6 + swing);
+  ctx.scale(scale, scale);
+  ctx.lineCap = 'round';
+  // dark outline so it reads on bright ground
+  ctx.strokeStyle = 'rgba(15,6,4,0.85)';
+  ctx.lineWidth = 3.4;
+  ctx.beginPath();
+  ctx.moveTo(0, 5);
+  ctx.lineTo(0, -4);
+  ctx.moveTo(-5, -2.5);
+  ctx.quadraticCurveTo(0, -6.5, 5, -2.5);
+  ctx.stroke();
+  ctx.strokeStyle = '#c8955a';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(0, 5);
+  ctx.lineTo(0, -4);
+  ctx.stroke();
+  ctx.strokeStyle = '#e8eef2';
+  ctx.beginPath();
+  ctx.moveTo(-5, -2.5);
+  ctx.quadraticCurveTo(0, -6.5, 5, -2.5);
+  ctx.stroke();
+  ctx.restore();
 }
 
 export function hslToRgb(h, s, l) {
